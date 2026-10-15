@@ -1,0 +1,101 @@
+====================================================================================================
+Melious Lean Benchmark — 2026-10-07 21:24:04
+Models: 11 (suffix ':speed') | Runs: 5 + 1 warmup, round-robin | Context: ~16000 tok (cold) | Max tokens: 2048 | Timeout: 120s
+====================================================================================================
+
+[warmup]
+  GLM 5.3 Flash            warmup ok
+  GLM 5.3                  warmup ok
+  GLM 5.2                  warmup ok
+  GLM 5.1                  warmup ok
+  GLM-5                    warmup ok
+  DeepSeek V4 Flash 0731   warmup ok
+  DeepSeek V4.1 Flash      warmup ok
+  DeepSeek V4 Pro 0813     warmup ERROR streaming_error: {'message': 'Model not found at provider me
+  DeepSeek V4 Pro          warmup ok
+  Kimi K3                  warmup ok
+  MiniMax M3               warmup ok
+
+[round 1/5]
+  GLM 5.3 Flash            TTFT=1.709s answer@3.971s total=23.184s decode=95.9 tok/s out=2048 in=13475 finish=length
+  GLM 5.3                  TTFT=0.647s answer@1.15s total=9.819s decode=209.9 tok/s out=1907 in=13473 finish=stop
+  GLM 5.2                  TTFT=1.432s answer@2.404s total=11.35s decode=188.7 tok/s out=1845 in=13474 finish=stop
+  GLM 5.1                  TTFT=1.122s answer@1.365s total=13.201s decode=158.2 tok/s out=1895 in=13474 finish=stop
+  GLM-5                    TTFT=1.851s answer@2.072s total=10.987s decode=192.4 tok/s out=1741 in=13475 finish=stop
+  DeepSeek V4 Flash 0731   TTFT=1.51s answer@Nones total=7.296s decode=359.1 tok/s out=2048 in=13635 finish=length
+  DeepSeek V4.1 Flash      TTFT=1.146s answer@Nones total=7.554s decode=324.9 tok/s out=2048 in=13584 finish=length
+  DeepSeek V4 Pro 0813     ERROR — streaming_error: {'message': 'Model not found at provider melious', 'type': 'inv
+  DeepSeek V4 Pro          TTFT=0.966s answer@7.461s total=10.371s decode=219.6 tok/s out=2048 in=13557 finish=length
+  Kimi K3                  TTFT=0.859s answer@1.312s total=19.178s decode=88.2 tok/s out=1609 in=13296 finish=stop
+  MiniMax M3               TTFT=1.171s answer@13.354s total=32.866s decode=65.0 tok/s out=2048 in=13367 finish=length
+
+[round 2/5]
+  GLM 5.3 Flash            TTFT=1.015s answer@1.378s total=23.148s decode=93.0 tok/s out=2048 in=13473 finish=length
+  GLM 5.3                  TTFT=0.69s answer@2.245s total=16.531s decode=120.1 tok/s out=1888 in=13473 finish=stop
+  GLM 5.2                  TTFT=1.449s answer@5.275s total=9.833s decode=223.9 tok/s out=1854 in=13472 finish=stop
+  GLM 5.1                  TTFT=1.651s answer@1.931s total=11.157s decode=184.2 tok/s out=1731 in=13474 finish=stop
+  GLM-5                    TTFT=1.193s answer@1.848s total=12.456s decode=183.5 tok/s out=2048 in=13473 finish=length
+  DeepSeek V4 Flash 0731   TTFT=0.509s answer@Nones total=9.086s decode=241.6 tok/s out=2048 in=13635 finish=length
+  DeepSeek V4.1 Flash      TTFT=1.082s answer@Nones total=9.21s decode=254.9 tok/s out=2048 in=13581 finish=length
+  DeepSeek V4 Pro 0813     ERROR — streaming_error: {'message': 'Model not found at provider melious', 'type': 'inv
+  DeepSeek V4 Pro          TTFT=1.014s answer@3.656s total=11.832s decode=194.2 tok/s out=2048 in=13557 finish=length
+  Kimi K3                  TTFT=1.031s answer@2.236s total=123.18s decode=14.5 tok/s out=1767 in=13293 finish=stop
+  MiniMax M3               TTFT=1.005s answer@3.742s total=27.414s decode=78.0 tok/s out=2048 in=13365 finish=length
+
+[round 3/5]
+  GLM 5.3 Flash            TTFT=1.297s answer@1.694s total=13.479s decode=154.3 tok/s out=1866 in=13475 finish=stop
+  GLM 5.3                  TTFT=0.633s answer@0.962s total=14.293s decode=151.0 tok/s out=2048 in=13476 finish=length
+  GLM 5.2                  TTFT=1.35s answer@2.574s total=11.402s decode=205.9 tok/s out=2048 in=13478 finish=length
+  GLM 5.1                  TTFT=1.616s answer@1.785s total=9.889s decode=189.3 tok/s out=1549 in=13474 finish=stop
+  GLM-5                    TTFT=1.71s answer@1.935s total=12.436s decode=163.1 tok/s out=1727 in=13475 finish=stop
+  DeepSeek V4 Flash 0731   TTFT=0.476s answer@5.216s total=7.296s decode=304.5 tok/s out=2048 in=13637 finish=length
+  DeepSeek V4.1 Flash      TTFT=1.581s answer@Nones total=9.228s decode=273.0 tok/s out=2048 in=13584 finish=length
+  DeepSeek V4 Pro 0813     ERROR — streaming_error: {'message': 'Model not found at provider melious', 'type': 'inv
+  DeepSeek V4 Pro          TTFT=1.029s answer@10.266s total=10.501s decode=218.2 tok/s out=2048 in=13559 finish=length
+  Kimi K3                  TTFT=3.804s answer@5.133s total=21.411s decode=115.8 tok/s out=2028 in=13294 finish=stop
+  MiniMax M3               TTFT=1.83s answer@11.245s total=23.431s decode=95.8 tok/s out=2048 in=13360 finish=length
+
+[round 4/5]
+  GLM 5.3 Flash            TTFT=1.832s answer@1.845s total=13.568s decode=149.8 tok/s out=1743 in=13474 finish=stop
+  GLM 5.3                  TTFT=0.642s answer@0.977s total=15.836s decode=110.4 tok/s out=1667 in=13473 finish=stop
+  GLM 5.2                  TTFT=10.333s answer@14.288s total=19.788s decode=213.5 tok/s out=1997 in=13475 finish=stop
+  GLM 5.1                  TTFT=1.273s answer@1.502s total=12.732s decode=162.1 tok/s out=1840 in=13476 finish=stop
+  GLM-5                    TTFT=1.602s answer@1.883s total=13.122s decode=167.4 tok/s out=1913 in=13474 finish=stop
+  DeepSeek V4 Flash 0731   TTFT=0.72s answer@Nones total=9.734s decode=229.4 tok/s out=2048 in=13636 finish=length
+  DeepSeek V4.1 Flash      TTFT=1.182s answer@Nones total=9.602s decode=245.6 tok/s out=2048 in=13584 finish=length
+  DeepSeek V4 Pro 0813     ERROR — streaming_error: {'message': 'Model not found at provider melious', 'type': 'inv
+  DeepSeek V4 Pro          TTFT=1.038s answer@7.639s total=10.287s decode=223.3 tok/s out=2048 in=13559 finish=length
+  Kimi K3                  TTFT=0.902s answer@1.535s total=13.176s decode=124.0 tok/s out=1510 in=13295 finish=stop
+  MiniMax M3               TTFT=0.998s answer@9.347s total=28.077s decode=76.5 tok/s out=2048 in=13365 finish=length
+
+[round 5/5]
+  GLM 5.3 Flash            TTFT=1.737s answer@2.088s total=16.414s decode=121.0 tok/s out=1764 in=13471 finish=stop
+  GLM 5.3                  TTFT=0.639s answer@1.326s total=16.763s decode=119.1 tok/s out=1905 in=13475 finish=stop
+  GLM 5.2                  TTFT=1.405s answer@2.211s total=10.62s decode=224.4 tok/s out=2048 in=13473 finish=length
+  GLM 5.1                  TTFT=1.334s answer@2.085s total=12.192s decode=186.8 tok/s out=2010 in=13474 finish=stop
+  GLM-5                    TTFT=1.195s answer@1.483s total=11.718s decode=176.4 tok/s out=1841 in=13476 finish=stop
+  DeepSeek V4 Flash 0731   TTFT=1.693s answer@Nones total=8.203s decode=319.4 tok/s out=2048 in=13633 finish=length
+  DeepSeek V4.1 Flash      TTFT=1.075s answer@Nones total=7.142s decode=342.6 tok/s out=2048 in=13582 finish=length
+  DeepSeek V4 Pro 0813     ERROR — streaming_error: {'message': 'Model not found at provider melious', 'type': 'inv
+  DeepSeek V4 Pro          TTFT=0.98s answer@6.691s total=10.242s decode=222.8 tok/s out=2048 in=13555 finish=length
+  Kimi K3                  TTFT=1.725s answer@8.467s total=56.977s decode=41.9 tok/s out=1791 in=13289 finish=stop
+  MiniMax M3               TTFT=2.646s answer@5.933s total=24.528s decode=94.4 tok/s out=2048 in=13362 finish=length
+
+====================================================================================================
+RANKING by median end-to-end time (2048 max out tokens, ~16000 tok cold prompt)
+====================================================================================================
+#  Model                    ok/ans   TTFT    p90  answer@  decode  total    p90   €/call
+----------------------------------------------------------------------------------------------------
+1  DeepSeek V4 Flash 0731      5/1   0.72  1.693    5.216   304.5  8.203  9.734  0.00188
+2  DeepSeek V4.1 Flash         5/0  1.146  1.581     None   273.0   9.21  9.602  0.00476
+3  DeepSeek V4 Pro             5/5  1.014  1.038    7.461   219.6 10.371 11.832  0.02913
+4  GLM 5.2                     5/5  1.432 10.333    2.574   213.5  11.35 19.788  0.02146
+5  GLM 5.1                     5/5  1.334  1.651    1.785   184.2 12.192 13.201  0.02497
+6  GLM-5                       5/5  1.602  1.851    1.883   176.4 12.436 13.122  0.01823
+7  GLM 5.3                     5/5  0.642   0.69     1.15   120.1 15.836 16.763  0.01919
+8  GLM 5.3 Flash               5/5  1.709  1.832    1.845   121.0 16.414 23.184  0.00209
+9  Kimi K3                     5/5  1.031  3.804    2.236    88.2 21.411 123.18  0.06085
+10 MiniMax M3                  5/5  1.171  2.646    9.347    78.0 27.414 32.866  0.00944
+FAILED: DeepSeek V4 Pro 0813: streaming_error: {'message': 'Model not found at provider melious', 'type': 'invalid_request_error', 'param': None, 'code': 'model_not_found'}
+
+ok/ans = successful runs / runs with visible answer text. answer@ = first answer token (after reasoning). decode = server completion tokens / streaming window.

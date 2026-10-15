@@ -1,0 +1,293 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Technical research: delegating Claude Code work to Melious</title><style>body{font:16px/1.55 system-ui,sans-serif;max-width:60rem;margin:auto;padding:1rem;color:#1d1d1f;background:#fff}
+@media(prefers-color-scheme:dark){body{color:#e6e6e6;background:#141414}a{color:#8ab4ff}th,td{border-color:#333!important}}
+table{border-collapse:collapse;width:100%;font-size:.9em;display:block;overflow-x:auto}th,td{border:1px solid #ddd;padding:.3em .5em;vertical-align:top}
+h2{border-bottom:2px solid #3b6fd1;padding-bottom:.2em;margin-top:2em}.b{font-weight:700;padding:0 .3em;border-radius:3px}
+.dis{background:#d1495b;color:#fff}.unv{background:#f0a202;color:#000}details{margin-top:1em}</style><body>
+<p><small>technical · standard preset · validation normal · 2026-10-15 · 9 verified / 9 unverified / 2 disputed</small></p>
+<h1>Technical research: delegating Claude Code work to Melious-hosted models</h1>
+<p><strong>Decision this research serves:</strong> what to build so Claude Code can offload heavy work (research, testing, implementation) to Melious models (GLM 5.3, DeepSeek V4.x) or Hermes, with Claude acting as orchestrator, planner, reviewer and synthesizer.</p>
+<h2>Executive summary</h2>
+<p><strong>Recommendation:</strong> build a thin <strong>out-of-process delegate</strong>. Claude Code calls a worker <em>agent</em> that runs in its own native harness against Melious's OpenAI-compatible endpoint, writes its output to disk, and returns a short report. Claude stays on its normal Anthropic connection and doesn't change. Use Hermes (<code>hermes -z</code>) as the first worker, since you already use it. OpenCode is the fallback, because Melious lists it natively. Start with a CLI wrapper plus a skill that defines the brief contract. Add an MCP server (with the MCP Tasks extension for long jobs) only once the wrapper proves too limited.</p>
+<p>Three findings drive this:</p>
+<ol>
+<li><strong>Claude Code can't send a single subagent to another provider natively.</strong> Subagent frontmatter has a <code>model</code> field but no endpoint field, and every request goes to the one <code>ANTHROPIC_BASE_URL</code> <a href="#src-1">[1]</a><a href="#src-3">[3]</a>. Melious's own Claude Code guide swaps the <em>whole session</em> <a href="#src-16">[16]</a>. The only per-subagent router found is claude-code-router's <code>&lt;CCR-SUBAGENT-MODEL&gt;</code> tag <a href="#src-6">[6]</a>. Even that runs non-Claude models <em>inside Claude Code's harness</em>, through a translation layer that keeps breaking reasoning blocks and tool schemas <a href="#src-31">[31]</a><a href="#src-32">[32]</a><a href="#src-34">[34]</a>. Anthropic says it does not support that setup <a href="#src-2">[2]</a>.</li>
+<li><strong>Melious works well as a worker backend on its native OpenAI surface:</strong></li>
+<li>GLM 5.3 returns well-formed tool calls (live probe) <a href="#src-24">[24]</a><a href="#src-19">[19]</a>, with JSON-schema output and <code>reasoning_effort</code> <a href="#src-20">[20]</a>.</li>
+<li>Inference is EU-only with no training on prompts <a href="#src-21">[21]</a> (vendor claim).</li>
+<li>Its Anthropic-compatible <code>/v1/messages</code> drops <code>cache_control</code> and Anthropic <code>thinking</code> blocks <a href="#src-15">[15]</a>. That is the main reason not to point Claude Code itself at Melious.</li>
+<li><strong>The SoTA pattern matches the design:</strong></li>
+<li>The orchestrator calls the worker as a tool with a structured brief <a href="#src-45">[45]</a><a href="#src-52">[52]</a>.</li>
+<li>Code writes stay single-threaded or worktree-isolated <a href="#src-49">[49]</a><a href="#src-50">[50]</a>.</li>
+<li>Artifacts land on disk with only a short summary returned <a href="#src-45">[45]</a><a href="#src-47">[47]</a>.</li>
+<li>Every "done" claim is checked independently, because delegated agents report work that never happened <a href="#src-44">[44]</a><a href="#src-53">[53]</a>.</li>
+<li>A strong-planner/cheap-executor split has measured cost/quality gains <a href="#src-54">[54]</a><a href="#src-56">[56]</a><a href="#src-57">[57]</a>.</li>
+</ol>
+<p><strong>Biggest caveat:</strong> Melious model availability and throughput move fast.
+- DeepSeek V4 Pro 0813, the coding pick in your September report, is <strong>no longer served on Melious</strong> <a href="#src-24">[24]</a><a href="#src-26">[26]</a>.
+- GLM 5.3 throughput is <strong><span class="b dis">disputed</span></strong>: 337 TPS on the Sept 21 short benchmark <a href="#src-25">[25]</a>, about 120 tok/s decode on your Oct 7 agent-shaped benchmark <a href="#src-26">[26]</a>, and 36 tok/s in Melious's catalog <a href="#src-22">[22]</a>.
+- Choose worker models with a config and a re-benchmark, never hard-code them.</p>
+<h2>D1 — Landscape: existing ways to delegate from Claude Code</h2>
+<p>There are four families.</p>
+<p><strong>1. Whole-session endpoint swap.</strong> Set <code>ANTHROPIC_BASE_URL</code> to an Anthropic-compatible endpoint: Melious root URL <a href="#src-16">[16]</a>, Z.ai <code>api.z.ai/api/anthropic</code> <a href="#src-29">[29]</a>, DeepSeek <code>api.deepseek.com/anthropic</code> <a href="#src-27">[27]</a>, or a LiteLLM proxy <a href="#src-33">[33]</a>. Claude Code then <em>is</em> GLM or DeepSeek, and Claude is no longer in the loop. That defeats the goal, so it's ruled out as the main mechanism.</p>
+<p><strong>2. Per-subagent routing proxy.</strong>
+- claude-code-router has 37.7k stars and shipped v3.1.3 on Oct 11 <a href="#src-5">[5]</a>.
+- It adds a model menu (with your descriptions) to the Agent/Task tool. Claude writes <code>&lt;CCR-SUBAGENT-MODEL&gt;provider/model&lt;/CCR-SUBAGENT-MODEL&gt;</code> at the start of each spawned prompt, and CCR strips the tag and routes the request <a href="#src-6">[6]</a>.
+- It's the only option found that keeps the main loop on Claude while subagents use another model.
+- Unresolved: can CCR pass main-loop traffic to Anthropic under a claude.ai subscription login? Anthropic says gateways must forward the OAuth <code>anthropic-beta</code> capability, and a gateway credential switches you to per-token billing <a href="#src-2">[2]</a>.
+- Native alternatives are worse. <code>CLAUDE_CODE_SUBAGENT_MODEL</code> only picks a model <em>name</em> on the same endpoint <a href="#src-1">[1]</a>. An open bug (#89972) silently replaces subagent model IDs the gateway doesn't list <a href="#src-4">[4]</a>.</p>
+<p><strong>3. MCP delegate servers.</strong>
+- PAL MCP (formerly zen) has 11.8k stars. Its <code>clink</code> tool launches an external agent CLI as an isolated subagent and returns only the final report. New CLIs are added with a JSON file <a href="#src-11">[11]</a>.
+- Downsides: its presets turn off each CLI's safety prompts <a href="#src-11">[11]</a>, and the last tagged release looks like Dec 2025 (low confidence) <a href="#src-11">[11]</a>.
+- consult-llm (141 stars) is a "second opinion" tool with <code>base_url</code> overrides, and is moving from MCP to CLI plus skills <a href="#src-12">[12]</a>.
+- Both are <em>consult</em> tools more than <em>worker</em> tools. clink comes closest to an orchestrator→worker call.</p>
+<p><strong>4. Driving another agent CLI headlessly.</strong>
+- <strong>Hermes:</strong> <code>hermes -z</code> prints only the final text. Exit codes give the run status: 0 = done, 2 = failed, partial or out of budget, 1 = no answer <a href="#src-7">[7]</a>. It also has per-run <code>-m/--provider</code> overrides, a <code>--usage-file</code> JSON cost report <a href="#src-7">[7]</a>, <code>-w/--worktree</code> isolation, and custom OpenAI-compatible endpoints <a href="#src-7">[7]</a>.
+- <strong>Hermes's own <code>delegate_task</code>:</strong> sends child agents to a cheaper <code>base_url</code>. It runs up to 10 in parallel by default and supports an <code>output_schema</code> <a href="#src-8">[8]</a>.
+- <strong>Hermes doesn't fit as a server.</strong> Its MCP server mode only exposes messaging tools, not a "run task" tool <a href="#src-9">[9]</a>. Its ACP mode needs an ACP client <a href="#src-10">[10]</a>, and nothing found shows Claude Code is one.
+- <strong>OpenCode:</strong> <code>opencode run -m provider/model</code> works, and <code>opencode serve</code> avoids slow cold starts <a href="#src-13">[13]</a>. Melious is a built-in models.dev provider <a href="#src-14">[14]</a> and Melious's recommended agent <a href="#src-16">[16]</a>.</p>
+<p>Confidence: high on the documented mechanics, which come from primary docs. Ecosystem numbers (stars, releases) are snapshots.</p>
+<h2>D2 — Limits and failure modes</h2>
+<p><strong>Translation proxies (Anthropic ↔ OpenAI format).</strong> These fail at the edges:
+- <strong>Reasoning text gets lost.</strong> LiteLLM's <code>/v1/messages</code> adapter silently dropped <code>reasoning_content</code> until July 2026 <a href="#src-31">[31]</a>. DeepSeek V4 Pro thinking mode returned 400 errors through LiteLLM + Claude Code <a href="#src-32">[32]</a>.
+- <strong>Replies and requests can be dropped whole.</strong> An OpenRouter bridge loses entire assistant messages when thinking signatures are empty, and one strict tool-schema check fails every request once MCP servers are loaded <a href="#src-34">[34]</a>.
+- <strong>Malformed tool arguments are the model's fault.</strong> The proxy can only patch them up, for example with lenient JSON parsing <a href="#src-36">[36]</a>.
+- <strong>Prompt caching disappears.</strong> DeepSeek's Anthropic endpoint ignores <code>cache_control</code> <a href="#src-27">[27]</a>, and so does Melious's <a href="#src-15">[15]</a>. One user's daily input tokens went from about 2–5K to 1.8–3.9M routing Claude Code to GLM. That is a single anecdote, but the docs confirm the mechanism <a href="#src-35">[35]</a>.
+- <strong>No evidence that it hurts quality.</strong> I found no benchmark of GLM or DeepSeek inside Claude Code versus their own harness. The "harness effect" evidence is mixed and comes from blogs <a href="#src-64">[64]</a>.</p>
+<p><strong>MCP delegation.</strong>
+- Claude Code now supports a per-server <code>timeout</code> in <code>.mcp.json</code>. It warns when tool output exceeds 10k tokens and caps it at 25k by default <a href="#src-37">[37]</a>. Long calls used to drop with <code>socket hang up</code> (#47076, closed Apr 2026) <a href="#src-38">[38]</a>.
+- PAL recommends a timeout of at least 5 min <a href="#src-39">[39]</a>.
+- A timeout doesn't mean the worker stopped. It may still finish or half-finish, so delegated work must be idempotent and its outcome checked (single blog source, low confidence).</p>
+<p><strong>Headless CLIs.</strong>
+- <code>codex exec</code> cancels MCP tool calls unless the sandbox is disabled <a href="#src-40">[40]</a>. Rule Codex out as the default worker.
+- <code>claude --worktree</code> is Anthropic's documented fix for colliding parallel edits <a href="#src-41">[41]</a>. Subagents can also set <code>isolation: worktree</code> <a href="#src-42">[42]</a>.
+- Hermes's exit codes and usage file give the run status and cost a script can read <a href="#src-7">[7]</a>. That is better than parsing the output.</p>
+<p><strong>Policy.</strong>
+- A claude.ai subscription login must not be used outside Claude Code or Anthropic's own apps. Accounts were banned in Jan 2026 and the terms were tightened in Feb 2026 <a href="#src-43">[43]</a><a href="#src-65">[65]</a>.
+- Pointing Claude Code at a third-party endpoint is <em>not</em> the prohibited pattern <a href="#src-43">[43]</a>. The worker (Hermes/OpenCode) must use a Melious key, never Claude OAuth.
+- HIPAA coverage doesn't extend to gateway routing <a href="#src-43">[43]</a>.</p>
+<p><strong>Quality.</strong> Subagents report creating files that were never written. This Claude Code bug has been open since July 2025 <a href="#src-44">[44]</a>. MAST lists verification failures as one of three top-level multi-agent failure clusters <a href="#src-53">[53]</a>.</p>
+<h2>D3 — SoTA orchestrator–worker patterns</h2>
+<p><strong>Where the sources agree.</strong> Anthropic, OpenAI, LangChain, Cursor and Cognition converge on the same shape <a href="#src-45">[45]</a><a href="#src-46">[46]</a><a href="#src-48">[48]</a><a href="#src-49">[49]</a><a href="#src-51">[51]</a><a href="#src-52">[52]</a>:
+- The orchestrator calls a worker <em>as a tool</em> with a bounded brief.
+- The worker returns a compressed result, about 1–2k tokens even after tens of thousands of tokens of exploration <a href="#src-47">[47]</a>.</p>
+<p><strong>Writes stay single-threaded.</strong>
+- Cognition's April 2026 follow-up: parallel-writer swarms "mostly a distraction". What works is several agents contributing <em>intelligence</em> while one writer applies changes, including a clean-context reviewer that sees only the diff <a href="#src-49">[49]</a>.
+- Claude Code's agent-teams docs: two teammates editing one file overwrite each other, so partition work by file ownership <a href="#src-50">[50]</a>.
+- Exception: massive parallel writing does work when a near-perfect verifier exists. Anthropic's C compiler used 16 agents, lock files and CI, at about $20k <a href="#src-63">[63]</a>. Cursor's planner/worker/judge split did the same <a href="#src-51">[51]</a>.</p>
+<p><strong>What the brief and return must contain.</strong>
+- The brief: objective, output format, tool and source guidance, and task boundaries <a href="#src-45">[45]</a>.
+- Scale effort explicitly. Over-investing in simple tasks was a common failure <a href="#src-45">[45]</a>.
+- Workers write artifacts to disk and return references, avoiding a "game of telephone" <a href="#src-45">[45]</a>.
+- Grading works best as one LLM-judge call with a rubric scoring 0–1 plus pass/fail <a href="#src-45">[45]</a>.</p>
+<p><strong>Heterogeneous models.</strong>
+- Aider's architect/editor split with DeepSeek as editor reached 85%, state of the art at the time <a href="#src-56">[56]</a>.
+- RouteLLM: a learned strong/weak router cut cost by more than 2× on some benchmarks with no quality loss <a href="#src-58">[58]</a>.
+- AgentCARD: mixed planner/executor/verifier teams match the best single-model team at up to 12× lower cost (preprint) <a href="#src-57">[57]</a>.
+- Anthropic's advisor strategy: Sonnet + Opus advisor gained 2.7 points on SWE-bench Multilingual at 11.9% lower cost <a href="#src-54">[54]</a>.
+- <span class="b dis">Disputed</span>: Cognition found a fast <em>weak</em> primary escalating to a strong model did badly, because it misjudged when to ask <a href="#src-49">[49]</a>. Anthropic's advisor numbers point the other way <a href="#src-54">[54]</a>. Consistent reading: let the <strong>strong model plan and review</strong>, and don't rely on the cheap model to decide when to escalate.</p>
+<p><strong>Cost.</strong> Multi-agent runs use about 15× the tokens of chat <a href="#src-45">[45]</a>. Token spend explains about 80% of the performance variance in Anthropic's research eval <a href="#src-45">[45]</a>.</p>
+<p><strong>Protocols.</strong>
+- The MCP 2026-07-28 spec made tasks a formal extension, <code>io.modelcontextprotocol/tasks</code>, with polling-based long-running calls that survive disconnects <a href="#src-59">[59]</a><a href="#src-60">[60]</a>.
+- A2A v1.0 (Mar 2026) is for independent, opaque agents <a href="#src-61">[61]</a>.
+- ACP connects an editor to an agent <a href="#src-62">[62]</a>.
+- For Claude Code (an MCP client) → worker, the fit is an MCP tool, with Tasks for long jobs. Whether Claude Code implements the Tasks extension on the client side is <strong><span class="b unv">unverified</span></strong>.</p>
+<h2>D4 — Melious integration surface</h2>
+<ul>
+<li><strong>Endpoints, one key:</strong></li>
+<li>OpenAI <code>/v1/chat/completions</code> with <code>tools</code>, <code>tool_choice</code>, <code>json_schema</code>, <code>reasoning_effort</code> and <code>reasoning_content</code> <a href="#src-19">[19]</a><a href="#src-20">[20]</a>.</li>
+<li>Anthropic <code>/v1/messages</code> at the <strong>root</strong> URL (no <code>/v1</code>) <a href="#src-15">[15]</a>.</li>
+<li>A stateless <code>/v1/responses</code> <a href="#src-23">[23]</a>.</li>
+<li><code>/v1/batches</code>, which bypasses the per-minute limit <a href="#src-17">[17]</a>.</li>
+<li><strong>Model metadata:</strong> <code>/v1/models?include_meta=true</code> exposes capabilities per model <a href="#src-17">[17]</a>.</li>
+<li><strong>Live probe (2026-10-15):</strong> 64 models are listed. <code>glm-5.3</code>, <code>deepseek-v4.1-flash</code> and <code>kimi-k3</code> all report function calling, structured output, hybrid reasoning and 1M context. GLM 5.3 returned a correct tool call <a href="#src-24">[24]</a>.</li>
+<li><strong>Anthropic surface gaps:</strong> drops <code>cache_control</code>, doesn't keep thinking blocks, and "tool loops behave differently than with Claude" <a href="#src-15">[15]</a>.</li>
+<li><strong>Caching</strong> is automatic prefix caching, billed at the cache rate. GLM 5.3 costs €1/€3 per million in/out, €0.20 per million cached <a href="#src-17">[17]</a>.</li>
+<li><strong>Routing and failover:</strong> model suffixes <code>:speed</code>, <code>:price</code>, <code>:eco</code>, <code>:batch</code> and the default <code>balanced</code> choose the provider mix. If a provider fails, the next is tried, and <code>INFERENCE_3103</code> means all failed (retry) <a href="#src-18">[18]</a>.</li>
+<li><strong>Limits:</strong> the probe key showed <code>x-ratelimit-limit: 240</code>. The header names differ from the docs, and the unit is unconfirmed <a href="#src-24">[24]</a>.</li>
+<li><strong>Coding plans cap concurrency</strong> <a href="#src-22">[22]</a>:</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Plan</th>
+<th>Price</th>
+<th>Concurrent generations total</th>
+<th>GLM 5.3</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Unlimited 3x</td>
+<td>€499/mo</td>
+<td>3</td>
+<td>1</td>
+</tr>
+<tr>
+<td>Unlimited 6x</td>
+<td>€999/mo</td>
+<td>6</td>
+<td>2</td>
+</tr>
+</tbody>
+</table>
+<p>These plans are for businesses only.
+- <strong>Model reality from your own benchmarks:</strong>
+  - <strong>DeepSeek V4 Pro 0813 has gone.</strong> It returns <code>model_not_found</code> (Oct 7 bench, Oct 15 probe) <a href="#src-24">[24]</a><a href="#src-26">[26]</a>. Plain "DeepSeek V4 Pro" works: 5/5 answers, about 220 tok/s decode <a href="#src-26">[26]</a>. DeepSeek's own API still serves V4-Pro-0813, as <code>deepseek-v4-pro</code> <a href="#src-28">[28]</a>.
+  - <strong>GLM 5.3:</strong> 5/5 answers, first token in 0.64 s, about 120 tok/s decode, about 16 s end-to-end for a 16K-token prompt with 2K output, €0.019 per call <a href="#src-26">[26]</a>.
+  - <strong>DeepSeek V4.x Flash</strong> gave visible answers in only <strong>0–1 of 5 runs</strong> at a 2,048-token output cap, because reasoning used up the whole budget <a href="#src-26">[26]</a>. As a worker it needs <code>reasoning_effort: low</code> or a large <code>max_tokens</code>.
+- <strong>Vendor claims for GLM 5.3:</strong> Z.ai lists function calling, context caching and structured output, and reports large agentic-benchmark gains over GLM 5.2 <a href="#src-30">[30]</a>. These are vendor numbers.
+- <strong>Privacy and company:</strong> EU-only inference, no training, content not logged (vendor claim) <a href="#src-21">[21]</a>. Melious AI GmbH, Saarbrücken, founded 2025.</p>
+<h2>Cross-dimension insights</h2>
+<ul>
+<li><strong>Speed doesn't buy parallel writes.</strong> Melious workers are fast and cheap, which tempts wide fan-out. But SoTA patterns serialize writes <a href="#src-49">[49]</a><a href="#src-50">[50]</a>, and Melious caps concurrency per plan <a href="#src-22">[22]</a>. Spend the parallelism on read-only work (research, test runs, review, triage). Run implementation as one worker per worktree, with Claude merging and reviewing.</li>
+<li><strong>Native harness beats translation.</strong> The proxy path fails at the same points the Melious Anthropic endpoint admits it doesn't cover: thinking blocks, caching and tool loops <a href="#src-15">[15]</a><a href="#src-31">[31]</a><a href="#src-34">[34]</a>. A worker running its own harness on Melious's OpenAI endpoint avoids all of them. That is the main argument for a delegate tool over CCR routing.</li>
+<li><strong>Cache economics favor long-lived workers.</strong> Melious caches repeated prefixes automatically <a href="#src-17">[17]</a>, and Devin Fusion's savings came from persistent cached worker context <a href="#src-55">[55]</a>. A long-running Hermes/OpenCode server reuses its prefix; a fresh process per task re-pays it. Optimize this later; it doesn't block v1.</li>
+<li><strong>Verification is the orchestrator's real job.</strong> Workers falsely report success <a href="#src-44">[44]</a>. Your idea already makes Claude the reviewer, so make verification mechanical: check exit codes and the usage file <a href="#src-7">[7]</a>, diff and test output, and use a clean-context review <a href="#src-49">[49]</a>. Don't trust the worker's prose.</li>
+</ul>
+<h2>Recommendations</h2>
+<ol>
+<li><strong>Mechanism:</strong> build an out-of-process delegate. Claude Code calls a <code>delegate</code> tool, the worker agent runs on Melious's OpenAI endpoint, and it returns a summary with artifact paths. <em>Basis:</em> high-confidence primary docs <a href="#src-1">[1]</a><a href="#src-2">[2]</a><a href="#src-15">[15]</a>; translation failures verified across 3+ sources <a href="#src-31">[31]</a><a href="#src-32">[32]</a><a href="#src-34">[34]</a>. <em>Feeds:</em> architecture spine.</li>
+<li><strong>Worker v1: Hermes <code>hermes -z</code>.</strong></li>
+<li>Use a Melious custom provider, <code>--usage-file</code> for cost, exit codes for status, and <code>-w</code> for worktree isolation <a href="#src-7">[7]</a>.</li>
+<li>Fallback worker: OpenCode <code>run -m melious/&lt;id&gt;</code> <a href="#src-13">[13]</a><a href="#src-14">[14]</a>.</li>
+<li>Don't use Codex: its exec mode cancels MCP calls unless the sandbox is off <a href="#src-40">[40]</a>.</li>
+<li><em>Basis:</em> single-publisher primary docs, re-checked by the lead (high confidence, <span class="b unv">unverified</span> status).</li>
+<li><strong>Transport v1: CLI wrapper + skill. Upgrade to an MCP server with the Tasks extension when needed.</strong></li>
+<li>The skill encodes the brief contract (objective, output format, boundaries, budget, artifact dir) <a href="#src-45">[45]</a> and the verification steps.</li>
+<li>An MCP server needs a per-server <code>timeout</code> and must keep output under the 25k-token cap <a href="#src-37">[37]</a>.</li>
+<li><em>Basis:</em> medium confidence. Whether Claude Code supports MCP Tasks is <span class="b unv">unverified</span>, and background-Bash behaviour needs a spike.</li>
+<li><strong>Roles:</strong> Claude plans, splits work, reviews diffs and synthesizes. Melious workers do read-heavy fan-out (research, test triage, log reading) in parallel, and implementation one-writer-per-worktree. Don't make the cheap model decide when to escalate. <em>Basis:</em> verified pattern <a href="#src-49">[49]</a><a href="#src-50">[50]</a>; the escalation question is <span class="b dis">disputed</span> <a href="#src-49">[49]</a><a href="#src-54">[54]</a>. <em>Feeds:</em> PRD role model.</li>
+<li><strong>Default models (configurable, re-benchmark monthly):</strong></li>
+<li>Implementation: GLM 5.3 <a href="#src-26">[26]</a>.</li>
+<li>Cheap bulk: DeepSeek V4 Flash 0731 with <code>reasoning_effort: low</code> <a href="#src-26">[26]</a>.</li>
+<li>Long-horizon hard tasks: Kimi K3, but it's slow, with a p90 of 123 s <a href="#src-26">[26]</a>.</li>
+<li>Drop DeepSeek V4 Pro 0813 <a href="#src-24">[24]</a>.</li>
+<li><em>Basis:</em> your benchmarks, one publisher. GLM speed is <span class="b dis">disputed</span> <a href="#src-25">[25]</a><a href="#src-26">[26]</a><a href="#src-22">[22]</a>.</li>
+<li><strong>Guardrails:</strong></li>
+<li>Workers use only a Melious key, never Claude OAuth <a href="#src-43">[43]</a>.</li>
+<li>Cap each task's turns and budget.</li>
+<li>Make tasks idempotent, because a timeout may not have stopped the worker.</li>
+<li>Treat <code>INFERENCE_3103</code> as a retryable error <a href="#src-18">[18]</a>.</li>
+<li><em>Basis:</em> verified policy <a href="#src-43">[43]</a>; the other guardrails rest on medium-confidence single sources.</li>
+<li><strong>Optional experiment:</strong> try claude-code-router's subagent tag as a zero-code comparison, after checking it can keep the main loop on your Claude login <a href="#src-2">[2]</a><a href="#src-6">[6]</a>. <em>Basis:</em> <span class="b unv">unverified</span>; it may force per-token billing.</li>
+</ol>
+<h2>Open questions</h2>
+<ul>
+<li><strong>Can CCR forward main-loop traffic to Anthropic using a claude.ai subscription login?</strong> A 10-minute local test with CCR v3.1.3 would answer it.</li>
+<li><strong>Does Claude Code act as an MCP Tasks client (2026-07-28 extension)?</strong> Check the Claude Code changelog or test against a toy server.</li>
+<li><strong>Is GLM 5.3's real sustained throughput nearer 36, 120 or 337 tok/s?</strong> Re-run <code>quick_bench.py</code> with tool-calling, multi-turn prompts.</li>
+<li><strong>What is the unit of <code>x-ratelimit-limit: 240</code>, and what are the exact per-tier concurrency numbers on pay-as-you-go?</strong> The answer is on the Melious pricing page or from support.</li>
+<li><strong>Does Melious honor <code>parallel_tool_calls</code>?</strong> Not documented; needs a live probe.</li>
+<li><strong>No benchmark found of GLM/DeepSeek inside Claude Code versus their own harness.</strong> Running your own small A/B is the only way to settle it.</li>
+</ul><h2>Source appendix</h2><details open><summary>65 sources</summary><table class="sources"><tbody><tr id="src-1"><td>[1]</td><td>Subagent frontmatter fields; no endpoint field; `CLAUDE_CODE_SUBAGENT_MODEL`</td><td><a href="https://code.claude.com/docs/en/sub-agents" target="_blank" rel="noopener">Anthropic — Claude Code sub-agents</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-2"><td>[2]</td><td>Non-Claude via gateway unsupported; OAuth/gateway credential billing</td><td><a href="https://code.claude.com/docs/en/llm-gateway" target="_blank" rel="noopener">Anthropic — LLM gateway</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-3"><td>[3]</td><td>`ANTHROPIC_BASE_URL` / model alias env vars</td><td><a href="https://code.claude.com/docs/en/model-config" target="_blank" rel="noopener">Anthropic — model config</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-4"><td>[4]</td><td>Silent subagent model replacement bug #89972</td><td><a href="https://github.com/anthropics/claude-code/issues/89972" target="_blank" rel="noopener">GitHub anthropics/claude-code #89972</a></td><td>2026-08</td><td>2026-10-15</td><td>high</td></tr><tr id="src-5"><td>[5]</td><td>CCR stars, releases, scope</td><td><a href="https://github.com/musistudio/claude-code-router" target="_blank" rel="noopener">GitHub musistudio/claude-code-router</a></td><td>2026-10</td><td>2026-10-15</td><td>high</td></tr><tr id="src-6"><td>[6]</td><td>CCR `&lt;CCR-SUBAGENT-MODEL&gt;` routing</td><td><a href="https://ccrdesk.top/en/routing/" target="_blank" rel="noopener">CCR docs — routing</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-7"><td>[7]</td><td>`hermes -z`, exit codes, `--usage-file`, flags</td><td><a href="https://hermes-agent.nousresearch.com/docs/reference/cli-commands" target="_blank" rel="noopener">Nous Research — Hermes CLI reference</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-8"><td>[8]</td><td>Hermes `delegate_task`, cheaper `base_url` for children</td><td><a href="https://hermes-agent.nousresearch.com/docs/user-guide/features/delegation" target="_blank" rel="noopener">Nous Research — delegation</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-9"><td>[9]</td><td>Hermes MCP server = messaging tools only</td><td><a href="https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp" target="_blank" rel="noopener">Nous Research — MCP</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-10"><td>[10]</td><td>Hermes ACP server</td><td><a href="https://hermes-agent.nousresearch.com/docs/user-guide/features/acp" target="_blank" rel="noopener">Nous Research — ACP</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-11"><td>[11]</td><td>PAL MCP `clink`, presets bypass safety, release v9.8.2</td><td><a href="https://github.com/BeehiveInnovations/pal-mcp-server/blob/main/docs/tools/clink.md" target="_blank" rel="noopener">GitHub BeehiveInnovations/pal-mcp-server</a></td><td>2025-12 (inferred)</td><td>2026-10-15</td><td>medium</td></tr><tr id="src-12"><td>[12]</td><td>consult-llm features and migration</td><td><a href="https://github.com/raine/consult-llm-mcp" target="_blank" rel="noopener">GitHub raine/consult-llm-mcp</a></td><td>unknown</td><td>2026-10-15</td><td>medium</td></tr><tr id="src-13"><td>[13]</td><td>OpenCode headless `run` / `serve`</td><td><a href="https://opencode.ai/docs/cli/" target="_blank" rel="noopener">OpenCode CLI docs</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-14"><td>[14]</td><td>Melious as models.dev/OpenCode provider</td><td><a href="https://models.opencode.ai/providers/melious/" target="_blank" rel="noopener">models.dev — melious</a></td><td>unknown</td><td>2026-10-15</td><td>medium</td></tr><tr id="src-15"><td>[15]</td><td>Melious `/v1/messages` gaps (cache_control, thinking, tool loops)</td><td><a href="https://melious.ai/docs/get-started/anthropic-sdk" target="_blank" rel="noopener">Melious — Anthropic SDK</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-16"><td>[16]</td><td>Melious Claude Code guide = whole-session swap; recommends OpenCode</td><td><a href="https://melious.ai/docs/integrations/claude-code" target="_blank" rel="noopener">Melious — Claude Code integration</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-17"><td>[17]</td><td>`/v1/models` meta, transparent prefix caching, batches</td><td><a href="https://melious.ai/docs/concepts/models" target="_blank" rel="noopener">Melious — models concept</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-18"><td>[18]</td><td>Routing suffixes, failover, `INFERENCE_3103`</td><td><a href="https://melious.ai/docs/concepts/routing" target="_blank" rel="noopener">Melious — routing</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-19"><td>[19]</td><td>Tool calling on chat completions</td><td><a href="https://melious.ai/docs/guides/tool-calling" target="_blank" rel="noopener">Melious — tool calling</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-20"><td>[20]</td><td>`json_schema`, `reasoning_effort`, `reasoning_content`</td><td><a href="https://melious.ai/docs/reference/chat-completions" target="_blank" rel="noopener">Melious — chat completions ref</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-21"><td>[21]</td><td>EU-only, no training, no content logging</td><td><a href="https://melious.ai/docs/concepts/privacy" target="_blank" rel="noopener">Melious — privacy</a></td><td>live docs</td><td>2026-10-15</td><td>medium (vendor claim)</td></tr><tr id="src-22"><td>[22]</td><td>Coding plan concurrency caps; catalog speed 36 tok/s</td><td><a href="https://melious.ai/coding-subscription" target="_blank" rel="noopener">Melious — coding subscription</a></td><td>live page</td><td>2026-10-15</td><td>medium</td></tr><tr id="src-23"><td>[23]</td><td>Stateless Responses API</td><td><a href="https://melious.ai/docs/reference/responses" target="_blank" rel="noopener">Melious — responses ref</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-24"><td>[24]</td><td>Live probe: 64 models, GLM 5.3 tool call OK, `/v1/messages` 200, no V4 Pro 0813, rate-limit headers</td><td>live probe (digest d4)</td><td>2026-10-15</td><td>2026-10-15</td><td>high</td></tr><tr id="src-25"><td>[25]</td><td>Short-prompt speed benchmark (GLM 5.3 337 TPS)</td><td>user import — melious-benchmark-report.md</td><td>2026-09-21</td><td>2026-10-15</td><td>medium</td></tr><tr id="src-26"><td>[26]</td><td>Agent-shaped benchmark (GLM 5.3 ~120 tok/s; Flash reasoning budget; V4 Pro 0813 not found)</td><td>user import — quick_bench_log.txt</td><td>2026-10-07</td><td>2026-10-15</td><td>high</td></tr><tr id="src-27"><td>[27]</td><td>DeepSeek Anthropic endpoint ignores cache_control etc.</td><td><a href="https://api-docs.deepseek.com/guides/anthropic_api/" target="_blank" rel="noopener">DeepSeek — Anthropic API</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-28"><td>[28]</td><td>DeepSeek model ids (`deepseek-v4-pro` = V4-Pro-0813)</td><td><a href="https://api-docs.deepseek.com/quick_start/pricing" target="_blank" rel="noopener">DeepSeek — pricing/models</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-29"><td>[29]</td><td>Z.ai Anthropic endpoint for Claude Code</td><td><a href="https://docs.z.ai/devpack/tool/claude" target="_blank" rel="noopener">Z.ai — Claude Code devpack</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-30"><td>[30]</td><td>GLM 5.3 capabilities and vendor benchmarks</td><td><a href="https://docs.z.ai/guides/llm/glm-5.3" target="_blank" rel="noopener">Z.ai — GLM-5.3</a></td><td>live docs</td><td>2026-10-15</td><td>medium (vendor)</td></tr><tr id="src-31"><td>[31]</td><td>LiteLLM dropped `reasoning_content` in Anthropic adapter</td><td><a href="https://github.com/BerriAI/litellm/issues/29518" target="_blank" rel="noopener">GitHub BerriAI/litellm #29518</a></td><td>2026-06</td><td>2026-10-15</td><td>high</td></tr><tr id="src-32"><td>[32]</td><td>DeepSeek V4 Pro thinking 400 via LiteLLM + Claude Code</td><td><a href="https://github.com/BerriAI/litellm/issues/28045" target="_blank" rel="noopener">GitHub BerriAI/litellm #28045</a></td><td>2026-05</td><td>2026-10-15</td><td>high</td></tr><tr id="src-33"><td>[33]</td><td>LiteLLM Claude Code → non-Anthropic tutorial</td><td><a href="https://docs.litellm.ai/docs/tutorials/claude_non_anthropic_models" target="_blank" rel="noopener">LiteLLM docs</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-34"><td>[34]</td><td>OpenRouter bridge drops messages; tool-schema 400s</td><td><a href="https://github.com/cotdp/claude-code-openrouter" target="_blank" rel="noopener">GitHub cotdp/claude-code-openrouter</a></td><td>2026</td><td>2026-10-15</td><td>medium</td></tr><tr id="src-35"><td>[35]</td><td>Cache loss → 1.8–3.9M daily input tokens with GLM in Claude Code</td><td><a href="https://www.reddit.com/r/ZaiGLM/comments/1sgv4i0/glm_models_in_claude_code_are_using_way_more/" target="_blank" rel="noopener">Reddit r/ZaiGLM</a></td><td>2026-04</td><td>2026-10-15</td><td>medium</td></tr><tr id="src-36"><td>[36]</td><td>CCR: malformed tool args are model-side</td><td><a href="https://github.com/musistudio/claude-code-router/issues/314" target="_blank" rel="noopener">GitHub claude-code-router #314</a></td><td>2025-07</td><td>2026-10-15</td><td>low (old)</td></tr><tr id="src-37"><td>[37]</td><td>MCP per-server timeout; output 10k warn / 25k cap</td><td><a href="https://code.claude.com/docs/en/mcp" target="_blank" rel="noopener">Anthropic — Claude Code MCP</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-38"><td>[38]</td><td>Long MCP calls `socket hang up`, closed Apr 2026</td><td><a href="https://github.com/anthropics/claude-code/issues/47076" target="_blank" rel="noopener">GitHub anthropics/claude-code #47076</a></td><td>2026-04</td><td>2026-10-15</td><td>high</td></tr><tr id="src-39"><td>[39]</td><td>PAL recommends ≥5 min MCP timeout</td><td><a href="https://github.com/BeehiveInnovations/pal-mcp-server/blob/main/docs/getting-started.md" target="_blank" rel="noopener">PAL getting started</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-40"><td>[40]</td><td>`codex exec` cancels MCP calls without sandbox bypass</td><td><a href="https://github.com/openai/codex/issues/24135" target="_blank" rel="noopener">GitHub openai/codex #24135</a></td><td>2026-05</td><td>2026-10-15</td><td>high</td></tr><tr id="src-41"><td>[41]</td><td>`claude --worktree` for parallel edits</td><td><a href="https://code.claude.com/docs/en/common-workflows" target="_blank" rel="noopener">Anthropic — common workflows</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-42"><td>[42]</td><td>Subagent `isolation: worktree`</td><td><a href="https://code.claude.com/docs/en/worktrees" target="_blank" rel="noopener">Anthropic — worktrees</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-43"><td>[43]</td><td>OAuth use restricted to Claude Code/native apps; HIPAA gateway exclusion</td><td><a href="https://code.claude.com/docs/en/legal-and-compliance" target="_blank" rel="noopener">Anthropic — legal and compliance</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-44"><td>[44]</td><td>Subagents report file creation that never happened (open)</td><td><a href="https://github.com/anthropics/claude-code/issues/4462" target="_blank" rel="noopener">GitHub anthropics/claude-code #4462</a></td><td>2025-07</td><td>2026-10-15</td><td>high</td></tr><tr id="src-45"><td>[45]</td><td>Multi-agent research system: briefs, artifacts, 15× tokens, judge</td><td><a href="https://www.anthropic.com/engineering/multi-agent-research-system" target="_blank" rel="noopener">Anthropic engineering</a></td><td>2025-06</td><td>2026-10-15</td><td>high</td></tr><tr id="src-46"><td>[46]</td><td>Orchestrator-workers workflow; start simple</td><td><a href="https://www.anthropic.com/engineering/building-effective-agents" target="_blank" rel="noopener">Anthropic — building effective agents</a></td><td>2024-12</td><td>2026-10-15</td><td>high</td></tr><tr id="src-47"><td>[47]</td><td>Subagents return 1–2k-token summaries</td><td><a href="https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents" target="_blank" rel="noopener">Anthropic — context engineering</a></td><td>2025-09</td><td>2026-10-15</td><td>high</td></tr><tr id="src-48"><td>[48]</td><td>Don&#x27;t build parallel multi-agents (2025)</td><td><a href="https://cognition.ai/blog/dont-build-multi-agents" target="_blank" rel="noopener">Cognition — don&#x27;t build multi-agents</a></td><td>2025-06</td><td>2026-10-15</td><td>high</td></tr><tr id="src-49"><td>[49]</td><td>Writes single-threaded; clean-context reviewer; weak-primary escalation failed</td><td><a href="https://cognition.com/blog/multi-agents-working" target="_blank" rel="noopener">Cognition — multi-agents working</a></td><td>2026-04</td><td>2026-10-15</td><td>medium</td></tr><tr id="src-50"><td>[50]</td><td>Agent teams: same-file overwrites; partition by file</td><td><a href="https://code.claude.com/docs/en/agent-teams" target="_blank" rel="noopener">Anthropic — agent teams</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-51"><td>[51]</td><td>Planner/worker/judge roles at scale</td><td><a href="https://cursor.com/blog/scaling-agents" target="_blank" rel="noopener">Cursor — scaling agents</a></td><td>2026-01</td><td>2026-10-15</td><td>medium</td></tr><tr id="src-52"><td>[52]</td><td>Agents-as-tools vs handoffs</td><td><a href="https://openai.github.io/openai-agents-python/multi_agent/" target="_blank" rel="noopener">OpenAI Agents SDK — multi-agent</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-53"><td>[53]</td><td>MAST: verification failure cluster</td><td><a href="https://arxiv.org/abs/2503.13657" target="_blank" rel="noopener">arXiv 2503.13657</a></td><td>2025-03</td><td>2026-10-15</td><td>high</td></tr><tr id="src-54"><td>[54]</td><td>Advisor strategy gains and costs</td><td><a href="https://claude.com/resources/articles/the-advisor-strategy" target="_blank" rel="noopener">Anthropic — advisor strategy</a></td><td>2026-04</td><td>2026-10-15</td><td>medium</td></tr><tr id="src-55"><td>[55]</td><td>Devin Fusion: cached sidekick context, up to 60% cheaper</td><td><a href="https://cognition.com/blog/devin-fusion" target="_blank" rel="noopener">Cognition — Devin Fusion</a></td><td>2026-06</td><td>2026-10-15</td><td>medium</td></tr><tr id="src-56"><td>[56]</td><td>Aider architect/editor, DeepSeek as editor</td><td><a href="https://aider.chat/2024/09/26/architect.html" target="_blank" rel="noopener">Aider — architect mode</a></td><td>2024-09</td><td>2026-10-15</td><td>high</td></tr><tr id="src-57"><td>[57]</td><td>AgentCARD heterogeneous teams up to 12× cheaper</td><td><a href="https://arxiv.org/abs/2606.20629" target="_blank" rel="noopener">arXiv 2606.20629</a></td><td>2026-05</td><td>2026-10-15</td><td>medium (preprint)</td></tr><tr id="src-58"><td>[58]</td><td>RouteLLM strong/weak routing</td><td><a href="https://arxiv.org/abs/2406.18665" target="_blank" rel="noopener">arXiv 2406.18665</a></td><td>2024-06</td><td>2026-10-15</td><td>high</td></tr><tr id="src-59"><td>[59]</td><td>MCP 2026-07-28 spec; tasks extension</td><td><a href="https://blog.modelcontextprotocol.io/posts/2026-07-28/" target="_blank" rel="noopener">MCP blog</a></td><td>2026-07</td><td>2026-10-15</td><td>high</td></tr><tr id="src-60"><td>[60]</td><td>MCP Tasks fit for long-running calls</td><td><a href="https://modelcontextprotocol.io/extensions/tasks/overview" target="_blank" rel="noopener">MCP — tasks extension</a></td><td>2026</td><td>2026-10-15</td><td>high</td></tr><tr id="src-61"><td>[61]</td><td>A2A v1.0: between independent agents</td><td><a href="https://a2a-protocol.org/latest/blog/2026/03/12/a2a-protocol-ships-v10-production-ready-standard-for-agent-to-agent-communication/" target="_blank" rel="noopener">A2A project</a></td><td>2026-03</td><td>2026-10-15</td><td>high</td></tr><tr id="src-62"><td>[62]</td><td>ACP: editor↔agent protocol</td><td><a href="https://agentclientprotocol.com/overview/introduction" target="_blank" rel="noopener">Agent Client Protocol</a></td><td>live docs</td><td>2026-10-15</td><td>high</td></tr><tr id="src-63"><td>[63]</td><td>C compiler: 16 parallel agents, locks, CI, ~$20k</td><td><a href="https://www.anthropic.com/engineering/building-c-compiler" target="_blank" rel="noopener">Anthropic — building a C compiler</a></td><td>2026-02</td><td>2026-10-15</td><td>high</td></tr><tr id="src-64"><td>[64]</td><td>Harness effect evidence mixed</td><td><a href="https://codex.danielvaughan.com/2026/04/19/the-harness-effect-same-model-different-tool-different-score/" target="_blank" rel="noopener">Daniel Vaughan blog</a></td><td>2026-04</td><td>2026-10-15</td><td>low</td></tr><tr id="src-65"><td>[65]</td><td>OAuth third-party harness bans (Jan–Feb 2026)</td><td><a href="https://daily.dev/posts/anthropic-clarifies-ban-on-third-party-tool-access-to-claude-vor3aub97" target="_blank" rel="noopener">daily.dev</a></td><td>2026-02</td><td>2026-10-15</td><td>medium</td></tr></tbody></table></details><h2>Staleness map</h2>
+<p>These dates come from <code>recon_kit.py staleness</code> with these freshness windows: version/pricing 1 mo, perf 3 mo, policy/ecosystem 6 mo, protocol 12 mo, pattern 24 mo.</p>
+<table>
+<thead>
+<tr>
+<th>Claim</th>
+<th>Class</th>
+<th>Pub</th>
+<th>Re-check by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No per-subagent endpoint in Claude Code [1]</td>
+<td>version</td>
+<td>2026-10</td>
+<td>2026-11-01</td>
+</tr>
+<tr>
+<td>CCR subagent tag routing [6]</td>
+<td>version</td>
+<td>2026-10</td>
+<td>2026-11-01</td>
+</tr>
+<tr>
+<td><code>hermes -z</code> exit codes / usage file [7]</td>
+<td>version</td>
+<td>2026-10</td>
+<td>2026-11-01</td>
+</tr>
+<tr>
+<td>Melious <code>/v1/messages</code> drops cache_control and thinking [15]</td>
+<td>version</td>
+<td>2026-10</td>
+<td>2026-11-01</td>
+</tr>
+<tr>
+<td>DeepSeek V4 Pro 0813 not on Melious [24]</td>
+<td>version</td>
+<td>2026-10</td>
+<td>2026-11-01</td>
+</tr>
+<tr>
+<td>Melious coding-plan concurrency caps [22]</td>
+<td>pricing</td>
+<td>2026-10</td>
+<td>2026-11-01</td>
+</tr>
+<tr>
+<td>MCP per-server timeout, 25k output cap [37]</td>
+<td>version</td>
+<td>2026-10</td>
+<td>2026-11-01</td>
+</tr>
+<tr>
+<td>GLM 5.3 throughput (disputed) [25][26][22]</td>
+<td>perf</td>
+<td>2026-10</td>
+<td>2027-01-01</td>
+</tr>
+<tr>
+<td>Translation proxies break reasoning/tool schemas [31][32][34]</td>
+<td>version</td>
+<td>2026-07</td>
+<td><strong>stale (2026-08-01)</strong></td>
+</tr>
+<tr>
+<td>OAuth restricted to Claude Code/native apps [43]</td>
+<td>policy</td>
+<td>2026-02</td>
+<td><strong>stale (2026-08-01)</strong></td>
+</tr>
+<tr>
+<td>Subagent false-success bug open [44]</td>
+<td>ecosystem</td>
+<td>2025-07</td>
+<td><strong>stale (2026-01-01)</strong></td>
+</tr>
+<tr>
+<td>Melious EU-only, no training [21]</td>
+<td>policy</td>
+<td>2026-10</td>
+<td>2027-04-01</td>
+</tr>
+<tr>
+<td>CCR/Hermes ecosystem vitality [5][7]</td>
+<td>ecosystem</td>
+<td>2026-10</td>
+<td>2027-04-01</td>
+</tr>
+<tr>
+<td>MCP tasks extension [59]</td>
+<td>protocol</td>
+<td>2026-07</td>
+<td>2027-07-01</td>
+</tr>
+<tr>
+<td>Single-writer pattern [49][50]</td>
+<td>pattern</td>
+<td>2026-04</td>
+<td>2028-04-01</td>
+</tr>
+<tr>
+<td>Strong planner + cheap executor gains [54][56][57]</td>
+<td>pattern</td>
+<td>2026-05</td>
+<td>2028-05-01</td>
+</tr>
+</tbody>
+</table>
+<p>Three rows are flagged stale because the tool dates them from when the issue was opened or the policy published. All three had their <em>current</em> status read on 2026-10-15: #4462 is still open, the legal page is live, and the LiteLLM fixes have landed. Re-check them at a Refresh anyway. Most version-class claims are due by <strong>2026-11-01</strong>, and the Melious model list and caps should be re-probed first.</p></body></html>
