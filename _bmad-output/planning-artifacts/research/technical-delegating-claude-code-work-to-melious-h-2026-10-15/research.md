@@ -9,8 +9,8 @@ preset: 'standard'
 validation: 'normal'
 created: '2026-10-15'
 updated: '2026-10-15'
-claims_verified: 9
-claims_unverified: 9
+claims_verified: 13
+claims_unverified: 11
 claims_disputed: 2
 ---
 
@@ -20,7 +20,7 @@ claims_disputed: 2
 
 ## Executive summary
 
-**Recommendation:** build a thin **out-of-process delegate**. Claude Code calls a worker *agent* that runs in its own native harness against Melious's OpenAI-compatible endpoint, writes its output to disk, and returns a short report. Claude stays on its normal Anthropic connection and doesn't change. Use Hermes (`hermes -z`) as the first worker, since you already use it. OpenCode is the fallback, because Melious lists it natively. Start with a CLI wrapper plus a skill that defines the brief contract. Add an MCP server (with the MCP Tasks extension for long jobs) only once the wrapper proves too limited.
+**Recommendation:** build a thin **out-of-process delegate**. Claude Code calls a worker *agent* that runs in its own native harness against Melious's OpenAI-compatible endpoint, writes its output to disk, and returns a short report. Claude stays on its normal Anthropic connection and doesn't change. For the worker harness, use pi with lean flags behind a swappable adapter; Hermes is the second adapter and OpenCode the runner-up (see D5). Start with a CLI wrapper plus a skill that defines the brief contract. Add an MCP server (with the MCP Tasks extension for long jobs) only once the wrapper proves too limited.
 
 Three findings drive this:
 
@@ -154,6 +154,92 @@ Confidence: high on the documented mechanics, which come from primary docs. Ecos
 - **Vendor claims for GLM 5.3:** Z.ai lists function calling, context caching and structured output, and reports large agentic-benchmark gains over GLM 5.2 [30]. These are vendor numbers.
 - **Privacy and company:** EU-only inference, no training, content not logged (vendor claim) [21]. Melious AI GmbH, Saarbrücken, founded 2025.
 
+## D5 — Worker harness selection (Deepen, 2026-10-15)
+
+*Shape: select. The lead set the requirements frame from your criteria and this report; you didn't confirm it interactively, and the memlog records it as an assumption. Re-weight the matrix below if your priorities differ.*
+
+**Hard gates:** one-shot non-interactive mode; custom OpenAI-compatible base URL (Melious); Linux; no Claude subscription login.
+
+**Screen.** All eight candidates pass the gates [77]. Four were cut on evidence:
+- **Codex CLI:** it has the best headless JSONL output, with per-turn token usage [78]. But custom providers now work only over the Responses API (`wire_api = "chat"` removed) [79], and Melious's Responses endpoint is stateless [23]. `apply_patch` is often unusable with non-OpenAI models [80], and compaction fails on third-party Responses providers [97].
+- **Goose:** runs fully autonomous by default, has no Melious docs page, and gave no measured data [81].
+- **Crush:** `crush run` has no JSON output, and it is FSL-1.1 licensed, not MIT [82].
+- **Aider:** last release 2025-08-09, outside the 6-month freshness window [83].
+
+**Finalists:** pi, Hermes, OpenCode, and Claude Code headless on Melious.
+
+**Measured probe.** The lead's research assistant ran one live task per finalist on this machine: GLM 5.3 on Melious, "create hello.txt, reply DONE", with a temporary config [70].
+
+| Harness (worker flags) | Exit | Wall | Peak RSS | Input tokens (whole task) | Install |
+|---|---|---|---|---|---|
+| pi 0.84.4, lean (`--no-skills --no-context-files --no-extensions --no-prompt-templates`) | 0 | **2.1 s** | 161 MB | **≈3.2k** (1,560 first call) | **24 MB** (Node) |
+| pi, default discovery | 0 | 7.0 s | 178 MB | ≈83.6k | |
+| Hermes 0.22.1, lean (`--safe-mode -t file`) | 0 | 11.1 s | **63 MB** | ≈7.0k | 3.5 GB (Python + venvs) |
+| Hermes, default | 0 | 59.6 s | 80 MB | ≈58.7k | |
+| Claude Code 2.1.299, throwaway `CLAUDE_CONFIG_DIR` | 0 | 6.1 s | 220 MB | ≈10.5k (cache-read; split unreliable) | 254 MB (native) |
+| OpenCode | not installed, not probed | | | | ≈45 MB binary [77] |
+
+Every probed run really created the file.
+
+**What the probe shows:**
+- **"Lean" is a launch flag, not a property of the harness.** pi's sub-1k-token prompt [66] holds only with the `--no-*` flags. Without them pi loaded your global skills and context and used 26× the tokens. Hermes's skills index alone is about 76 KB [70].
+- **Claude Code headless on Melious failed with the documented env-only recipe** (401 "Not logged in"). It needs a throwaway config dir [70].
+
+**Evidence per criterion (finalists).**
+
+| Criterion (weight) | pi | Hermes | OpenCode | Claude Code headless |
+|---|---|---|---|---|
+| Tool-call robustness w/ GLM/DeepSeek (25) | 3: probe OK; JSON function tools; open #10299: empty GLM tool call wedges the session [68] | 3: probe OK; many DeepSeek/Kimi `reasoning_content` 400s fixed; open #89241: GLM killed by 90 s stale detector [71] | 4: Melious "recommended pick" [75]; DeepSeek and Z.ai document it second [88][89]; only single-report issues [77] | 3: the format GLM/DeepSeek vendors target first [88][89], but tool-schema 400s on third-party endpoints [73] and Melious drops thinking [15] |
+| Status / exit / cost (20) | 2: `--mode json` exited 0 on a 401 (status only in `stopReason`) [70]; v1.2.0 fixed a print-mode exit-0 case [94]; cost reads 0 unless set in models.json [70] | 5: exit codes 0/1/2/130 [7], `--usage-file` written even on failure, stream-json `result` with tokens [70] | 2: `--format json` drops the final `step_finish` (tokens/cost), open #53207 [76]; exit codes undocumented [77] | 4: JSON `is_error`, `terminal_reason`, exit 1 on error; `total_cost_usd` is a client-side guess for GLM [70] |
+| Ecosystem health (15) | 4: 115k★, MIT, several releases/week (v1.2.0 2026-10-12), ~300 contributors [67] | 5: 254k★, MIT, near-daily releases, Nous-backed [95] | 5: 214k★, MIT, about weekly releases (v1.19.0 2026-10-11) [77] | 4: closed source, near-daily releases; Anthropic doesn't support non-Claude routing [2] |
+| Resource footprint (15) | 5: 2.1 s, ≈3.2k tokens, 24 MB [70] | 3: 63 MB RSS, but 7k tokens/11 s lean and 3.5 GB install [70] | 3 (*unverified*): no published or probed numbers; ≈45 MB binary [77] | 2: 220 MB RSS, ≈10.5k tokens; Melious says it "burns a lot more tokens" [16] |
+| Isolation / sandbox (10) | 1: YOLO by default, no sandbox, no worktree flag [70] | 5: `--worktree`, `--checkpoints`, approvals on by default [70] | 3: allow/ask/deny glob permissions, no worktree flag [74] | 5: permission modes, tool allowlists, `--worktree` [41] |
+| Provider flexibility (10) | 5: `models.json` custom provider, Melious-documented incl. `melious launch pi` [69] | 4: `chat --provider custom --base-url` works, but `-z` doesn't take `--base-url` (needs a profile) [70][72] | 5: Melious is a built-in models.dev provider [14][75] | 2: Anthropic format only; needs a separate config dir [70] |
+| Extensibility (5) | 5: `--system-prompt`, `--tools` allowlist, extensions, RPC, SDK [70] | 4: toolsets, skills, MCP, `delegate_task` [8] | 4: per-agent prompt/model/permissions [77] | 5: prompts, `--agents`, MCP, hooks [70] |
+
+**Weighted totals (out of 100).** Each score is weight × score/5, summed. The scores are in the table above, so you can re-weight it yourself.
+
+| Weighting | 1st | 2nd | 3rd | 4th |
+|---|---|---|---|---|
+| **As stated** (25/20/15/15/10/10/5) | **Hermes 81** | OpenCode 72 | Claude Code 68 | pi 67 |
+| **Wrapper owns plumbing** (robustness 30, footprint 30, ecosystem 15, provider 15, status 5, isolation 0, extensibility 5) | **pi 82** | OpenCode 78 | Hermes 72 | Claude Code 57 |
+
+The second weighting matches the architecture this report already recommends. There the delegate wrapper owns worktrees, budgets and verification (Recommendations 3 and 6), so the harness's own status reporting and isolation stop mattering much. pi's two weak cells are status and isolation, and they are exactly the ones the wrapper replaces.
+
+**Verdict:**
+- **Pick: pi, launched lean** (`-p --mode json --no-session` plus the four `--no-*` flags, a throwaway `PI_CODING_AGENT_DIR` with a Melious `models.json`, `supportsDeveloperRole: false`, and per-model cost set).
+- **What the wrapper must add around pi:**
+  - Create a worktree.
+  - Treat the last `message_end` `stopReason` as the status, not the exit code.
+  - Enforce turn and time limits.
+  - Verify the result files.
+- **Upgrade pi first.** The local 0.84.4 is behind v1.2.0 [67].
+- **Runner-up: OpenCode.** It wins if pi's GLM tool-call wedge (#10299, still open on 2026-10-15 [68]) shows up on real tasks. It has the strongest vendor alignment [75][88][89] and a `serve`/`--attach` warm mode [13].
+- **Hermes wins under the stated weights.** It is the right pick if you want the harness itself to own worktrees, checkpoints, approvals and cost reporting, or need its `delegate_task` fan-out [8].
+- **Strongest argument against pi:**
+  - It has no safety net. It runs YOLO with no sandbox [70].
+  - Its JSON mode reported a provider failure as exit 0 [70].
+  - It is the least battle-tested finalist on GLM specifically [68].
+  - A wrapper bug therefore turns straight into unverified writes in your repo.
+- **Cheapest hedge:** a per-harness adapter in the wrapper (build the command line, parse the result), shipping pi and Hermes from day one. Both are already installed, so switching is one config value. Re-run the probe task on each upgrade.
+
+### The 2026 SoTA answer to "which harness for worker agents"
+
+- **No single industry-standard worker harness exists in 2026.**
+  - Benchmarks now score *harness + model* pairs.
+  - On Terminal-Bench 2.0, the same Claude Opus 4.6 ranges from 66.9 to 79.8 depending on the harness, roughly 13 points [84].
+  - Third-party harnesses (ForgeCode at 81.8) sit level with vendor ones (Codex at 82.0) [84].
+  - No published result pairs GLM/DeepSeek/Kimi with pi, OpenCode or Hermes. Your own probe is the only evidence for this exact setup.
+- **What the evidence converges on (medium confidence, synthesis):**
+  1. **Minimal loops are enough for workers.** mini-swe-agent (about 100 lines, bash only) passes 74% on SWE-bench Verified [85]. Vercel cut its agent to one bash tool and success went from 80% to 100% [86]. pi with Opus 4.5 was competitive on Terminal-Bench 2.0 (author's own run) [66]. Anthropic puts the extra harness value into *orchestration*: planner/evaluator, context resets, handoff artifacts [87]. Here that is Claude's job, not the worker's.
+  2. **Use a tool format the model vendor targets.** Z.ai and DeepSeek document Claude Code first and OpenCode second [88][89], Moonshot ships its own Kimi Code CLI [93], and none of them mentions pi. This is the main point in OpenCode's favour.
+  3. **The worker must be machine-drivable.** That means a headless JSON or RPC mode, or ACP. ACP's agent list covers every finalist (pi via an adapter) except Crush and Aider [90].
+- **Trends for 2026–2027:**
+  - Orchestrators that treat agent CLIs as interchangeable workers, such as Vibe Kanban with about 10 supported CLIs [92].
+  - OpenCode as the most-starred open harness. One secondary source reports 172k stars and 8M monthly users (June 2026) [91]; GitHub shows 214k now [77].
+  - ACP and AGENTS.md as common plumbing [90].
+  - *Forecast (lead's inference, low confidence):* open models are closing in on frontier models on terminal tasks [96]. Worker harness choice will then turn on cost, plumbing and tool-format fit more than raw score. This argues for keeping the harness swappable rather than betting on one.
+
 ## Cross-dimension insights
 
 - **Speed doesn't buy parallel writes.** Melious workers are fast and cheap, which tempts wide fan-out. But SoTA patterns serialize writes [49][50], and Melious caps concurrency per plan [22]. Spend the parallelism on read-only work (research, test runs, review, triage). Run implementation as one worker per worktree, with Claude merging and reviewing.
@@ -164,11 +250,13 @@ Confidence: high on the documented mechanics, which come from primary docs. Ecos
 ## Recommendations
 
 1. **Mechanism:** build an out-of-process delegate. Claude Code calls a `delegate` tool, the worker agent runs on Melious's OpenAI endpoint, and it returns a summary with artifact paths. *Basis:* high-confidence primary docs [1][2][15]; translation failures verified across 3+ sources [31][32][34]. *Feeds:* architecture spine.
-2. **Worker v1: Hermes `hermes -z`.**
-   - Use a Melious custom provider, `--usage-file` for cost, exit codes for status, and `-w` for worktree isolation [7].
-   - Fallback worker: OpenCode `run -m melious/<id>` [13][14].
-   - Don't use Codex: its exec mode cancels MCP calls unless the sandbox is off [40].
-   - *Basis:* single-publisher primary docs, re-checked by the lead (high confidence, unverified status).
+2. **Worker v1: a harness adapter that runs pi lean by default, with Hermes as a second adapter** (revised by the D5 Deepen; it replaces "Hermes `hermes -z`").
+   - pi uses the fewest tokens and least time per task [70].
+   - The wrapper owns worktrees, budgets and verification, which covers pi's weak status and isolation cells.
+   - Runner-up: OpenCode `run --format json` [13][75].
+   - Don't use Codex: it only talks to custom providers over the Responses API, and `apply_patch` breaks with non-OpenAI models [79][80].
+   - Under the stated weights Hermes ranks first. See the D5 matrix to re-weight.
+   - *Basis:* footprint and status come from a local probe (one observation each) plus primary docs. pi's GLM tool-call robustness is single-source [68], so medium confidence.
 3. **Transport v1: CLI wrapper + skill. Upgrade to an MCP server with the Tasks extension when needed.**
    - The skill encodes the brief contract (objective, output format, boundaries, budget, artifact dir) [45] and the verification steps.
    - An MCP server needs a per-server `timeout` and must keep output under the 25k-token cap [37].
@@ -189,6 +277,9 @@ Confidence: high on the documented mechanics, which come from primary docs. Ecos
 7. **Optional experiment:** try claude-code-router's subagent tag as a zero-code comparison, after checking it can keep the main loop on your Claude login [2][6]. *Basis:* unverified; it may force per-token billing.
 
 ## Open questions
+
+- **Does pi v1.2.0 still exit 0 on provider errors in `--mode json`, and does the GLM empty-tool-call wedge (#10299) show up on real multi-step tasks?** Upgrade pi and re-run the D5 probe with a 10-step task.
+- **What are OpenCode's real footprint and exit-code behaviour?** It wasn't installed, so it's unprobed. Install it and run the same probe.
 
 - **Can CCR forward main-loop traffic to Anthropic using a claude.ai subscription login?** A 10-minute local test with CCR v3.1.3 would answer it.
 - **Does Claude Code act as an MCP Tasks client (2026-07-28 extension)?** Check the Claude Code changelog or test against a toy server.
@@ -266,6 +357,38 @@ Confidence: high on the documented mechanics, which come from primary docs. Ecos
 | 63 | C compiler: 16 parallel agents, locks, CI, ~$20k | [Anthropic — building a C compiler](https://www.anthropic.com/engineering/building-c-compiler) | 2026-02 | 2026-10-15 | high |
 | 64 | Harness effect evidence mixed | [Daniel Vaughan blog](https://codex.danielvaughan.com/2026/04/19/the-harness-effect-same-model-different-tool-different-score/) | 2026-04 | 2026-10-15 | low |
 | 65 | OAuth third-party harness bans (Jan–Feb 2026) | [daily.dev](https://daily.dev/posts/anthropic-clarifies-ban-on-third-party-tool-access-to-claude-vor3aub97) | 2026-02 | 2026-10-15 | medium |
+| 66 | pi design: <1k-token prompt, 4 tools, YOLO, TB2.0 run | [Mario Zechner — pi coding agent](https://mariozechner.at/posts/2025-11-30-pi-coding-agent/) | 2025-11 | 2026-10-15 | medium |
+| 67 | pi repo stats, releases (v1.2.0) | [GitHub earendil-works/pi](https://github.com/earendil-works/pi/releases) | 2026-10 | 2026-10-15 | high |
+| 68 | pi #10299: empty GLM tool call wedges session (open) | [GitHub earendil-works/pi #10299](https://github.com/earendil-works/pi/issues/10299) | 2026-10 | 2026-10-15 | medium |
+| 69 | Melious pi integration (`supportsDeveloperRole: false`, `$` key prefix) | [Melious — pi](https://melious.ai/docs/integrations/pi) | live docs | 2026-10-15 | high |
+| 70 | Local probe: harness footprint, tokens, exit behaviour on Melious GLM 5.3 | [local probe (digest d5a)](digests/d5a-pi-hermes-cc-r1-1.md) | 2026-10-15 | 2026-10-15 | high |
+| 71 | Hermes #89241: GLM-5 reasoning killed by stale detector | [GitHub NousResearch/hermes-agent #89241](https://github.com/NousResearch/hermes-agent/issues/89241) | 2026 | 2026-10-15 | medium |
+| 72 | Melious Hermes provider profile | [Melious — Hermes Agent](https://melious.ai/docs/integrations/hermes-agent) | live docs | 2026-10-15 | high |
+| 73 | Claude Code tool-schema 400s on third-party endpoints | [GitHub anthropics/claude-code #93029](https://github.com/anthropics/claude-code/issues/93029) | 2026-09 | 2026-10-15 | medium |
+| 74 | OpenCode permissions (allow/ask/deny) | [OpenCode — permissions](https://opencode.ai/docs/permissions/) | live docs | 2026-10-15 | high |
+| 75 | Melious: OpenCode "our recommended pick" | [Melious — OpenCode](https://melious.ai/docs/integrations/opencode) | live docs | 2026-10-15 | high |
+| 76 | OpenCode JSON drops final `step_finish` (open) | [GitHub anomalyco/opencode #53207](https://github.com/anomalyco/opencode/issues/53207) | 2026-10 | 2026-10-15 | medium |
+| 77 | OpenCode repo stats, releases; harness screen digest | [GitHub anomalyco/opencode releases](https://github.com/anomalyco/opencode/releases) | 2026-10 | 2026-10-15 | high |
+| 78 | Codex `exec` headless JSONL, sandbox defaults | [OpenAI — Codex non-interactive](https://developers.openai.com/codex/noninteractive) | live docs | 2026-10-15 | high |
+| 79 | Codex removed `wire_api = "chat"` | [GitHub openai/codex #41816](https://github.com/openai/codex/issues/41816) | 2026-08 | 2026-10-15 | high |
+| 80 | Codex `apply_patch` unusable for third-party models | [GitHub openai/codex #33405](https://github.com/openai/codex/issues/33405) | 2026-07 | 2026-10-15 | medium |
+| 81 | Goose CLI headless flags, autonomous default | [Goose — CLI commands](https://block.github.io/goose/docs/guides/goose-cli-commands) | live docs | 2026-10-15 | high |
+| 82 | Crush `run` (no JSON), FSL-1.1-MIT licence | [GitHub charmbracelet/crush](https://github.com/charmbracelet/crush/blob/main/LICENSE.md) | 2026 | 2026-10-15 | high |
+| 83 | Aider last release 2025-08-09 | [GitHub Aider-AI/aider releases](https://github.com/Aider-AI/aider/releases) | 2025-08 | 2026-10-15 | high |
+| 84 | TB2.0 harness spread for one model; third-party harnesses at top | [Codesota — Terminal-Bench 2 mirror](https://www.codesota.com/benchmark/terminal-bench-2) | 2026 | 2026-10-15 | medium |
+| 85 | mini-swe-agent: ~100 lines, bash only, >74% SWE-bench Verified | [GitHub SWE-agent/mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent) | live | 2026-10-15 | high |
+| 86 | Vercel: removing 80% of tools, 80% → 100% success | [Vercel blog](https://vercel.com/blog/we-removed-80-percent-of-our-agents-tools) | 2025-12 | 2026-10-15 | medium |
+| 87 | Anthropic: harness design for long-running apps | [Anthropic engineering](https://www.anthropic.com/engineering/harness-design-long-running-apps) | 2026-03 | 2026-10-15 | high |
+| 88 | Z.ai GLM Coding Plan supported tools (Claude Code first, OpenCode) | [Z.ai — devpack overview](https://docs.z.ai/devpack/overview) | live docs | 2026-10-15 | high |
+| 89 | DeepSeek coding agents guide (Claude Code, OpenCode) | [DeepSeek — coding agents](https://api-docs.deepseek.com/guides/coding_agents/) | live docs | 2026-10-15 | high |
+| 90 | ACP supported agents list | [Agent Client Protocol — agents](https://agentclientprotocol.com/get-started/agents) | live | 2026-10-15 | high |
+| 91 | OpenCode 172k stars, 8M MAU (June 2026) | [StackFutures](https://stackfutures.com/blog/opencode-8m-users-172k-stars-coding-agents/) | 2026-06 | 2026-10-15 | low |
+| 92 | Vibe Kanban: agent CLIs as interchangeable workers | [Vibe Kanban docs](https://www.vibekanban.com/docs/supported-coding-agents) | live docs | 2026-10-15 | high |
+| 93 | Moonshot Kimi Code CLI | [GitHub moonshotai/kimi-code](https://github.com/moonshotai/kimi-code) | live | 2026-10-15 | high |
+| 94 | pi v1.2.0: print-mode exit 1 on truncated output | [GitHub earendil-works/pi v1.2.0](https://github.com/earendil-works/pi/releases/tag/v1.2.0) | 2026-10 | 2026-10-15 | high |
+| 95 | Hermes repo stats, release cadence | [GitHub NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent/releases) | 2026-10 | 2026-10-15 | high |
+| 96 | TB2.1: open models within a few points of frontier | [Contra Collective](https://contracollective.com/blog/terminal-bench-2-1-leaderboard-deepseek-glm-kimi-2026) | 2026-09 | 2026-10-15 | low |
+| 97 | Codex compaction fails on third-party Responses providers | [GitHub openai/codex #45393](https://github.com/openai/codex/issues/45393) | 2026-09 | 2026-10-15 | medium |
 
 
 ## Staleness map
@@ -290,5 +413,7 @@ These dates come from `recon_kit.py staleness` with these freshness windows: ver
 | MCP tasks extension [59] | protocol | 2026-07 | 2027-07-01 |
 | Single-writer pattern [49][50] | pattern | 2026-04 | 2028-04-01 |
 | Strong planner + cheap executor gains [54][56][57] | pattern | 2026-05 | 2028-05-01 |
+| D5 harness matrix: pi/Hermes/OpenCode/CC versions and probe [67][70][77][95] | version | 2026-10 | 2026-11-01 |
+| D5 selection verdict as a whole | selection | 2026-10 | 2027-04-15 (two quarters) |
 
 Three rows are flagged stale because the tool dates them from when the issue was opened or the policy published. All three had their *current* status read on 2026-10-15: #4462 is still open, the legal page is live, and the LiteLLM fixes have landed. Re-check them at a Refresh anyway. Most version-class claims are due by **2026-11-01**, and the Melious model list and caps should be re-probed first.
