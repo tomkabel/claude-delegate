@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Forge report — claude-delegate</title>
+<style>
+:root{--ink:#1d1b18;--paper:#f6f1e7;--muted:#6b6358;--wax:#8f1d1d;--line:#d9cfbd}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 Georgia,serif}
+main{max-width:860px;margin:0 auto;padding:48px 24px}
+header{display:flex;gap:28px;align-items:center;border-bottom:2px solid var(--ink);padding-bottom:20px}
+h1{margin:0;font-size:2rem}h2{margin-top:2.2em;border-bottom:1px solid var(--line);padding-bottom:4px;font-size:1.2rem;letter-spacing:.04em;text-transform:uppercase}
+.sub{color:var(--muted);margin:.3em 0 0}
+ul{padding-left:1.2em}li{margin:.35em 0}
+.rej li::marker{content:"✕  ";color:var(--wax)}
+.crack li::marker{content:"⚠  "}
+table{border-collapse:collapse;width:100%}td{padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+td:first-child{white-space:nowrap;width:1%}
+code{font:.9em ui-monospace,monospace;background:#ece4d4;padding:1px 4px;border-radius:3px}
+footer{margin-top:3em;color:var(--muted);font-size:.85rem}
+</style></head><body><main>
+<header>
+<svg width="150" height="150" viewBox="0 0 150 150" role="img" aria-label="Wax seal: HARDENED">
+<path fill="#8f1d1d" d="M75 6c9 0 12 7 20 9s15-2 20 5 2 14 6 21 11 9 11 18-7 12-8 20 4 15-2 21-14 3-21 7-9 11-18 11-12-7-20-9-15 2-20-5-2-14-6-21-11-9-11-18 7-12 8-20-4-15 2-21 14-3 21-7 9-11 18-11z"/>
+<circle cx="75" cy="75" r="48" fill="none" stroke="#c9504a" stroke-width="2"/>
+<circle cx="75" cy="75" r="41" fill="none" stroke="#5e1010" stroke-width="1.5"/>
+<text x="75" y="71" text-anchor="middle" font-family="Georgia,serif" font-size="15" font-weight="bold" fill="#f3d9c9" letter-spacing="1">HARDENED</text>
+<text x="75" y="90" text-anchor="middle" font-family="Georgia,serif" font-size="10" fill="#f3d9c9">2026 · 10 · 15</text>
+</svg>
+<div><h1>claude-delegate</h1>
+<p class="sub">Claude Code hands cheap-to-verify work to Melious-hosted worker agents, so Opus stops stalling on account throughput contention.</p></div>
+</header>
+
+<h2>Outcome</h2>
+<p><strong>Hardened.</strong> The research recommendation survived, with three changes:</p>
+<ul>
+<li>The problem is throughput contention, not cost.</li>
+<li>Harnesses split by write mode: pi for reads, Hermes for writes.</li>
+<li>The patch-plus-rebase merge flow was verified in a throwaway repo.</li>
+</ul>
+<p>Handoff: <code>forged-idea.md</code> → <code>bmad-spec</code>.</p>
+
+<h2>Locked decisions</h2>
+<table>
+<tr><td>Problem</td><td>Opus and native subagents share one account's tok/s throughput. A worker only needs to roughly match Sonnet's speed. The missing Agent tool is the secondary pain.</td></tr>
+<tr><td>Boundary</td><td>Cheap-to-verify work is delegated. Planning, architecture, security review, final review and synthesis stay on Claude. The Agent tool is a fallback only.</td></tr>
+<tr><td>Harness</td><td>pi (lean) for read-heavy fan-out, in a disposable worktree. Hermes for implementation.</td></tr>
+<tr><td>Transport</td><td>A <code>delegate</code> CLI, always run through background Bash.</td></tr>
+<tr><td>Merge</td><td>Patch plus base SHA. Apply and commit in a scratch worktree, then rebase onto HEAD; a conflict stays in scratch. If the result clashes with uncommitted edits, refuse.</td></tr>
+<tr><td>Verify</td><td>The wrapper gate checks harness status, the declared artifacts and the acceptance command. Then Claude reads the patch, never the summary. On failure: one retry, then Claude does it.</td></tr>
+<tr><td>Economics</td><td>Pay-as-you-go with a concurrency cap (default 4). Each task gets a time and turn limit, and its cost is logged.</td></tr>
+<tr><td>Drift</td><td>A TOML maps each role to an ordered model list, with fallback on <code>model_not_found</code> or <code>INFERENCE_3103</code>. <code>delegate probe</code> runs after upgrades and monthly.</td></tr>
+<tr><td>Scope</td><td>Global install. M1 is pi read-only fan-out. M2 is Hermes plus the patch flow.</td></tr>
+<tr><td>Metrics</td><td>Success: at least 70% pass the gate on the first try, and no Opus stalls. Kill: under 50% pass, or review costs more than native.</td></tr>
+</table>
+
+<h2>Rejected</h2>
+<ul class="rej">
+<li>Hermes-only, which was recommended and then overridden. pi-only. OpenCode, which was never probed.</li>
+<li>MCP server: 25k-token output cap, Tasks support unverified, and it may be missing in the same sessions that lack the Agent tool.</li>
+<li>Foreground Bash: hard 10-minute cap.</li>
+<li>Plain <code>git apply --3way</code> onto HEAD: conflict markers land in the user's tree.</li>
+<li>Branch merge, which leaves orphans, and in-place writes.</li>
+<li>Gate-only verification, a Melious judge, and a Claude reviewer subagent, which brings the contention back.</li>
+<li>Coding plan: GLM is capped at 1–2 concurrent generations. Euro ceiling: pi's cost reporting is unreliable.</li>
+<li>Delegate-everything, a fixed whitelist, and the user deciding per task.</li>
+</ul>
+
+<h2>Weak points that survived</h2>
+<ul class="crack">
+<li>pi can't be held read-only, because it needs bash for search and tests. The disposable worktree is mandatory.</li>
+<li>pi #10299 (an empty GLM tool call wedges the session) is still open. The local pi is 0.84.4, behind v1.2.0.</li>
+<li>Hermes #89241 (GLM killed by the 90-second stale detector) is untested on long tasks.</li>
+<li>The concurrency default of 4 is a guess, because the unit of <code>x-ratelimit-limit: 240</code> is unknown.</li>
+<li>Contention is your observation; it hasn't been measured.</li>
+</ul>
+
+<h2>Who pressure-tested it</h2>
+<ul>
+<li>📋 <strong>John</strong>, PM: "Which pain makes native subagents insufficient? Name one."</li>
+<li>🏗️ <strong>Winston</strong>, Architect: split "stalled" into contention versus waiting.</li>
+<li>😤 <strong>Grumbal</strong>, Adversary: "Review cost eats the throughput you saved."</li>
+<li>💶 <strong>Rhea</strong>, generated finance controller: quota versus context pollution.</li>
+<li>⏱️ <strong>Ilya</strong>, generated latency engineer: the worker's speed is a gate.</li>
+<li>🧑‍🔧 <strong>Priya</strong>, generated contractor-team staff engineer: the "cheap to verify" rule.</li>
+<li>⚖️ <strong>tiltrank</strong>: scored every decision. Two close calls were escalated and settled with tool checks.</li>
+</ul>
+<footer>Forge session · memlog <code>.memlog.md</code> · decision log <code>.decisions.log</code> · re-check version-class claims by 2026-11-01</footer>
+</main></body></html>
