@@ -2,10 +2,14 @@
 
 ## Worker run (all tasks)
 
-1. Create a disposable worktree for the worker.
-2. Run the adapter under wall-clock and turn limits.
-3. Read-only task: collect declared artifacts. Implementation task: save `git diff` as a patch plus the base SHA.
-4. Delete the worker worktree.
+1. Refuse if the repo is on the TOML opt-out list.
+2. Create a disposable worktree for the worker.
+3. Run the adapter inside bwrap under wall-clock and turn limits:
+   - worktree bound read-write; toolchain paths read-only; HOME is an empty tmpfs holding only the throwaway agent dir;
+   - `env -i` plus allowlist: `MELIOUS_API_KEY`, `PATH`, `LANG`, and per-repo extras from the TOML;
+   - network allowed (Melious).
+4. Read-only task: collect declared artifacts. Implementation task: save `git diff` as a patch plus the base SHA.
+5. Delete the worker worktree.
 
 ## Apply (implementation)
 

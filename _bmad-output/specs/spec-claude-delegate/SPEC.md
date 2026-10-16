@@ -49,6 +49,12 @@ Pain. An Opus orchestrator at high/xhigh effort and its native subagents share o
 - **CAP-10**
   - **intent:** Claude decides per task whether to delegate, using the cheap-to-verify rule, and prefers `delegate` over the native Agent tool.
   - **success:** A global skill in `~/.claude/skills` states the boundary and invocation; one line in global CLAUDE.md says prefer `delegate`, Agent tool as fallback only.
+- **CAP-11**
+  - **intent:** A worker cannot reach the user's credentials: nothing outside its worktree and toolchain, no env vars beyond an allowlist.
+  - **success:** A worker task that runs `env`, `cat ~/.ssh/*`, `ls ~/.config/gh ~/.config/gcloud` sees only allowlisted vars and no credential files; it can still edit its worktree, run tests, and reach Melious.
+- **CAP-12**
+  - **intent:** The user can bar specific repos from delegation.
+  - **success:** `delegate` run inside a repo on the TOML opt-out list refuses before any worker starts or any content leaves the machine.
 
 ## Constraints
 
@@ -58,10 +64,13 @@ Pain. An Opus orchestrator at high/xhigh effort and its native subagents share o
 - A worker writes only inside its own disposable worktree — every pi run included, since pi needs bash and cannot be held read-only.
 - Transport is a `delegate` CLI on PATH, always invoked via Claude Code background Bash (foreground Bash has a hard 10-minute cap).
 - Two adapters, split by write mode: pi (lean flags) for read-heavy fan-out, Hermes for implementation.
-- Harness status: pi = last `message_end` `stopReason`, never its exit code; Hermes = exit code.
+- Harness status: pi = last `message_end` `stopReason`, never its exit code (pi 1.3.0 still exits 0 on a 401); Hermes = exit code.
+- Melious limit is 240 requests per 60 s per key, not a concurrency cap; the wrapper backs off on HTTP 429 until `x-ratelimit-reset`.
 - Worker speed only needs to roughly match Sonnet.
-- Melious pay-as-you-go; per-task cost is logged; no money ceiling (pi cost reporting is unreliable).
-- Global install. Build order: M1 = pi read-only fan-out (CAP-1, 2, 5, 6, 7, 8, 9, 10); M2 = Hermes implementation and patch flow (CAP-3, 4).
+- Every worker runs in a bwrap sandbox (worktree read-write, toolchain read-only, empty HOME, `env -i` plus allowlist); see `flows.md`.
+- Only tracked files of non-opted-out repos reach Melious; untracked files never enter a worktree.
+- Melious pay-as-you-go; no money ceiling. The wrapper computes per-task cost from token counts × the role's price in the TOML, because pi and Hermes cost fields are unreliable on Melious.
+- Global install. Build order: M1 = pi read-only fan-out (CAP-1, 2, 5–12); M2 = Hermes implementation and patch flow (CAP-3, 4).
 
 ## Non-goals
 
@@ -82,11 +91,3 @@ Reasons for each rejection: `rejected-alternatives.md`.
 ## Assumptions
 
 - Orchestrator and subagents contend for a shared per-account tok/s ceiling — user observation, not measured.
-- Concurrency default of 4 is a guess until the unit of `x-ratelimit-limit: 240` is known.
-
-## Open Questions
-
-- Before M1: after upgrading pi 0.84.4 → 1.2.0, does `--mode json` still exit 0 on provider errors, and does #10299 (empty GLM tool call wedges the session) appear on a 10-step GLM task?
-- Before M1: what is the unit of Melious `x-ratelimit-limit: 240` (sets the real concurrency default)?
-- Before M2: does Hermes #89241 (GLM killed by the 90-second stale detector) hit long implementation tasks?
-- Repo content and worker bash go to a third party and run with the user's environment: which data may leave the machine, and which env vars/secrets must be stripped from worker processes?

@@ -22,3 +22,8 @@ Do not re-propose these without new evidence. "Not recorded" = rejected in the f
 | Drift | Fail loudly / auto-select model | Ordered fallback list plus `delegate probe` |
 | Scope | All-at-once build / per-project install | M1 then M2; global install |
 | Path | CCR (claude-code-router) | Not on the v1 path |
+| Secrets | Env allowlist only | Worker bash can still read ~/.ssh, gh, gcloud credentials |
+| Secrets | Podman container per worker | Needs a toolchain image per project; slower start |
+| Secrets | Inherit full env | Exposes every exported API key |
+| Egress | No repo restriction | Tracked private keys and employer code could leave |
+| Egress | Per-repo opt-in marker | Friction risks delegate going unused |
