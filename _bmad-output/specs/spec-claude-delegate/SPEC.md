@@ -5,6 +5,7 @@ companions:
   - flows.md
   - rejected-alternatives.md
   - ../../planning-artifacts/research/technical-delegating-claude-code-work-to-melious-h-2026-10-15/research.md
+  - ../../planning-artifacts/architecture/architecture-claude-delegate-2026-10-16/ARCHITECTURE-SPINE.md
 sources:
   - ../../forge/claude-delegate/forged-idea.md
 ---
@@ -27,10 +28,10 @@ Pain. An Opus orchestrator at high/xhigh effort and its native subagents share o
   - **success:** Launching more tasks than the cap (default 4, configurable) never runs more than cap workers at once; all tasks eventually complete.
 - **CAP-3**
   - **intent:** Claude delegates an implementation task carrying an acceptance command, and gets back a patch plus its base SHA.
-  - **success:** The worker wrote only inside its own worktree; the wrapper saved patch + base SHA and deleted that worktree; a timed-out or killed run leaves no worktree behind, so re-running is safe.
+  - **success:** The worker wrote only inside its own worktree; the wrapper saved patch (new and binary files included) + base SHA and deleted that worktree; a timed-out or killed run leaves no worktree behind, so re-running is safe.
 - **CAP-4**
-  - **intent:** A delegated patch lands in the user's tree only through a scratch-worktree rebase (sequence in `flows.md`).
-  - **success:** A clean rebase applies to the user's tree; a rebase conflict stays in the scratch worktree for Claude to resolve or reject; a clash with uncommitted edits is refused and reported; conflict markers never appear in the user's tree.
+  - **intent:** A delegated patch lands in the user's tree only through a scratch-worktree rebase, and only when Claude runs `delegate land` after reviewing it (sequence in `flows.md`).
+  - **success:** `run` never touches the user's tree; `land` applies a clean, gated patch; a rebase conflict stays in the scratch worktree for Claude to resolve (then `land` re-runs acceptance) or `reject`; a clash with uncommitted edits is refused and reported; conflict markers never appear in the user's tree.
 - **CAP-5**
   - **intent:** The wrapper gates every result before Claude reviews it (order in `flows.md`).
   - **success:** A task passes only if harness status is success, every declared artifact exists, and (implementation) the acceptance command passes in the scratch worktree after rebase; a pi run that exits 0 with an error `stopReason` fails the gate.
@@ -68,6 +69,7 @@ Pain. An Opus orchestrator at high/xhigh effort and its native subagents share o
 - Melious limit is 240 requests per 60 s per key, not a concurrency cap; the wrapper backs off on HTTP 429 until `x-ratelimit-reset`.
 - Worker speed only needs to roughly match Sonnet.
 - Every worker runs in a bwrap sandbox (worktree read-write, toolchain read-only, empty HOME, `env -i` plus allowlist); see `flows.md`.
+- A worker never sees the user's real git dir (it gets a throwaway repo of the base tree), and wrapper git runs with hooks disabled.
 - Only tracked files of non-opted-out repos reach Melious; untracked files never enter a worktree.
 - Melious pay-as-you-go; no money ceiling. The wrapper computes per-task cost from token counts × the role's price in the TOML, because pi and Hermes cost fields are unreliable on Melious.
 - Global install. Build order: M1 = pi read-only fan-out (CAP-1, 2, 5–12); M2 = Hermes implementation and patch flow (CAP-3, 4).

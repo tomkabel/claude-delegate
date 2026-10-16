@@ -8,17 +8,25 @@
    - worktree bound read-write; toolchain paths read-only; HOME is an empty tmpfs holding only the throwaway agent dir;
    - `env -i` plus allowlist: `MELIOUS_API_KEY`, `PATH`, `LANG`, and per-repo extras from the TOML;
    - network allowed (Melious).
-4. Read-only task: collect declared artifacts. Implementation task: save `git diff` as a patch plus the base SHA.
+   - `<wt>/.git` masked by a read-only gitfile pointing at a throwaway repo holding only the base tree; the user's git dir is never bound.
+4. Read-only task: collect declared artifacts (regular files inside the worktree, symlinks refused). Implementation task: `git add -A` then `git diff --cached --binary --full-index <base_sha>` as the patch, plus the base SHA.
 5. Delete the worker worktree.
 
 ## Apply (implementation)
 
+`delegate run` (all wrapper git with hooks disabled):
+
 1. Create a scratch worktree at the base SHA.
 2. Apply the patch and commit.
-3. Rebase onto the user's HEAD. Conflict → stop; the scratch worktree stays for Claude to resolve or reject.
-4. Apply the result to the user's tree. Conflict with uncommitted edits → refuse and report.
+3. Rebase onto the user's HEAD. Conflict → stop with status `conflict`; the scratch worktree stays.
+4. Run the gate; save the landing diff (rebased HEAD vs the HEAD it was rebased onto). The user's tree is untouched.
 
-Verified in a throwaway repo on 2026-10-15.
+`delegate land <id>`, after Claude reviews the landing diff:
+
+5. Conflict case: Claude edits files in the scratch worktree (never runs git there); `land` continues the rebase and re-runs acceptance first.
+6. Apply the landing diff to the user's tree. Conflict with uncommitted edits → refuse and report. Never `--3way`, never commit.
+
+`delegate reject <id>` removes the scratch worktree. Steps 1–3 and 6 verified in a throwaway repo on 2026-10-15.
 
 ## Gate (in order)
 
