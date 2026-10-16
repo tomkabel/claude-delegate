@@ -1,0 +1,9 @@
+**Verdict: REVISE — 0 critical, 6 high, 7 medium, 6 low.** Python, uv, bwrap, git and pi are at current versions; Hermes is not.
+
+1. **H1:** The spine pins Hermes 0.22.1, but upstream says 0.22.1 "was built from the wrong commit." Pin 0.22.2 (released 2026-10-15) and redo the Hermes measurements on it.
+2. **H2:** Plain `git diff` leaves out files the worker created, and diffs without `--binary` fail to apply. Use `git add -A` plus `git diff --cached --binary --full-index <base_sha>`. Both failures reproduced here.
+3. **H3:** The user repo's git hooks fire on commits inside linked worktrees, so Apply steps 2–3 run them unsandboxed over worker code (a test hook ran). Run all worktree git calls with `-c core.hooksPath=/dev/null` and `--no-verify`.
+4. **H4:** The repo identity rule (`git-common-dir/..`) gives `<super>/.git/modules` inside a submodule, so submodules of an opted-out repo get past the guard. Match prefixes against the toplevel, the main worktree and the superproject.
+5. **H5:** pi, Hermes and python all live under `$HOME`, and `~/.hermes` holds `.env` and `auth.json`. Making the toolchain read-only by binding `~/.hermes` or `~/.local` would leak those credentials. List the exact install subtrees to bind.
+
+Full review: `_bmad-output/planning-artifacts/architecture/architecture-claude-delegate-2026-10-16/reviews/review-currency.md`

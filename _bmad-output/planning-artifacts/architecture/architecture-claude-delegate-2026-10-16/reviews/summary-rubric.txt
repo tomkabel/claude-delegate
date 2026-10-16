@@ -1,0 +1,9 @@
+**Verdict: Not ready, revise before epics.** 4 critical, 7 high, 12 medium, 9 low.
+
+1. **C1:** AD-3 lets the wrapper run git outside the sandbox on worker-written trees. A worker can plant a pre-commit hook or rewrite the `.git` file, and the wrapper's scratch commit, rebase or diff then runs that code on the host. Fix: route every worktree git call through one helper that disables hooks and those config settings.
+2. **C2:** The spine never says how the repo's `.git` directory is mounted in the sandbox. Mounted writable, the worker can plant hooks in the user's repo. Not mounted, git breaks inside the worker. Fix: mount the shared `.git` read-only and only the per-worktree gitdir writable.
+3. **C3:** "Save `git diff` as the patch" silently drops new files the worker created, plus binary files. Fix: `git add -A` then `git diff --cached --binary --full-index <base_sha>`.
+4. **C4:** Retries collide on worktree names. Model-fallback and rate-limit re-runs reuse `<id>-a<n>`, and attempt 2 reuses `<id>-scratch`, which sweep never removes. The diagram's `decide → run` loop also contradicts `flows.md`, which deletes the worktree after collect. Fix: a fresh worktree per run named `<id>-a<n>-r<k>`, and a scratch worktree per attempt.
+5. **H2:** The adapter port (`classify(exit, stdout, stderr)`) can't read Hermes's usage file and has no field for the rate-limit reset time. It also has no live hook for enforcing pi's turn limit. So the two Deferred items that claim they "can't diverge" (turn limit, 429 handling) will reshape the port later. Fix: widen the port now with `agent_home`, `retry_after_s` and `watch(line)`.
+
+Full review: `_bmad-output/planning-artifacts/architecture/architecture-claude-delegate-2026-10-16/reviews/review-rubric.md`

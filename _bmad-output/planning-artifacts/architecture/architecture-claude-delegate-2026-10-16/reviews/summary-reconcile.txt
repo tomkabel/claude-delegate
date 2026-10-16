@@ -1,0 +1,7 @@
+**Verdict: REVISE BEFORE BUILD (2 critical, 7 high, 6 medium, 9 low)**
+
+1. **C1:** AD-3 lets git run outside the sandbox on worktrees the worker can write to. The worker can redirect the `.git` file to a config whose `core.fsmonitor` runs a command, and commit/rebase hooks also run on the host. Both escape the sandbox.
+2. **C2:** The spine never defines which paths are bound into the sandbox. Binding the git common dir exposes stash'd untracked files and creds in `.git/config`, and binding "toolchain" under `$HOME` exposes `~/.config/gh`, `~/.ssh` and similar. This breaks CAP-11 and the rule that only tracked files leave the machine.
+3. **H1:** The CAP-9 turn limit can't be enforced through `classify()`, which only sees output after the process exits. The port needs a streaming `watch(line)` hook, and Deferred's claim that the limit "can't diverge" is wrong.
+4. **H2:** CAP-4 says a rebase conflict stays in scratch for Claude to resolve, but there is no resolve path. Exit 1 reads as "handed back", `land` has no diff to apply, and the gate never re-runs after Claude resolves.
+5. **H3:** The run dir doesn't record which worktree the task came from. `land` can therefore apply the patch to a sibling worktree, or rebase onto the wrong HEAD.
