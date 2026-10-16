@@ -68,7 +68,7 @@ flowchart TD
 
 Only the arrows shown are allowed. Any module may also import the leaf modules `task` and `paths`. Infrastructure modules import nothing else internal. `log` receives prices from `pipeline` and never reads config.
 
-### AD-1 — Python 3.14, stdlib only, one installed command [ASSUMPTION]
+### AD-1 — Python 3.14, stdlib only, one installed command [ADOPTED]
 
 - **Binds:** all
 - **Prevents:** M1 and M2 shipping in different languages, and dependencies creeping in story by story.
@@ -205,7 +205,7 @@ Only the arrows shown are allowed. Any module may also import the leaf modules `
 
   For `run` and `probe`, `preflight` refuses (`opted_out`) if any `~`-expanded `opt_out` realpath equals or is an ancestor of the toplevel, the main worktree, any superproject toplevel, or the git common dir. It also refuses `not_a_repo` and `no_api_key`. `origin.json` records `repo_id` (main worktree path) and `toplevel` (the invoking worktree).
 
-### AD-12 — Patch capture, scratch, and post-review landing [ASSUMPTION]
+### AD-12 — Patch capture, scratch, and post-review landing [ADOPTED]
 
 - **Binds:** CAP-3, CAP-4, CAP-5
 - **Prevents:** lost new or binary files, a patch reaching the tree before Claude reviews it, landing into the wrong sibling worktree, and diverging land mechanisms.
@@ -236,7 +236,7 @@ Only the arrows shown are allowed. Any module may also import the leaf modules `
   - **Flags:** it always adds `-c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false -c diff.external=` with `GIT_CONFIG_NOSYSTEM=1`, plus `--no-verify` on commit and `--no-ext-diff --no-textconv` on diff.
   - **Enforcement:** a test greps the package and fails on any other `git` invocation, and a canary-hook test asserts no hook runs.
 
-### AD-15 — The worker never sees the real git dir [ASSUMPTION]
+### AD-15 — The worker never sees the real git dir [ADOPTED]
 
 - **Binds:** CAP-11, the tracked-files-only egress constraint
 - **Prevents:** a worker reading stash, untracked objects, other branches or `.git/config` tokens and sending them to Melious; a worker planting hooks in the user's repo; and units choosing between "no git" and "rw common dir".
