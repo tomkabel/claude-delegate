@@ -1,0 +1,9 @@
+**Verdict:** the main flows are solid, but 25 boundary gaps remain. The worst are a plain rebase that replays another branch's commits, a gate that passes on a tracked file the worker never wrote, and an artifact copy that can follow a symlinked parent directory out of the worktree.
+
+1. **2.3, replace AC1:** rebase with `rebase --onto <onto_sha> <base_sha>`, so `landing.diff` never picks up unrelated commits when the user switched branch or reset HEAD.
+2. **1.4, add AC:** refuse an `--artifact` path that is already tracked at `base_sha`, or has a `.git` component, a control character or a duplicate. Today `README.md` passes the gate even if the worker did nothing.
+3. **1.4, replace the collection AC:** open each path component by component with `O_NOFOLLOW` and `O_NONBLOCK`. A symlinked parent, FIFO or device fails `artifact_invalid` within 1 s instead of reading host files or hanging.
+4. **1.1, add AC:** refuse `concurrency < 1` (every task would wait forever), an empty `models` list, missing prices or an unknown `--role` with `config_invalid` or `usage`.
+5. **2.2, add AC:** stop `setup` at `accept_wall_clock_s` and hand back with `setup_failed`, without spending the retry. This needs a spine change: a new AD-7 row and a limit for AD-16.
+
+The full analysis, with Given/When/Then text for all 25 changes, is in `_bmad-output/planning-artifacts/elicitation/edgecases.md`.

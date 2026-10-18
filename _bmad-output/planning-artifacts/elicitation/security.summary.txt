@@ -1,0 +1,10 @@
+**Verdict:** Not ready to build. Wrapper git, artifact collection and land all run unsandboxed on worker-written files. Four attack classes have no AC to catch them: worker-chosen git drivers, parent-symlink artifact escape, sandbox visibility beyond `$HOME`, and worker text reaching Claude.
+
+1. **C1 (Story 1.3, needs an AD-14 amendment):** add a canary AC. Worker-written `.gitattributes`/`.lfsconfig` that name filter, merge or diff drivers from the host gitconfig (git-lfs is the common one) must never run them during capture, scratch apply/rebase or land. Proposed fix: `--attr-source=<empty-tree>`.
+2. **C2 (Story 1.4):** replace the artifact AC. A parent-directory symlink (`out -> ~/.ssh`, `--artifact out/id_ed25519`), a FIFO, a socket or a hard link must each fail `artifact_invalid` within 1 s. Use `openat2(RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS)` with `O_NONBLOCK`, then check `S_ISREG`.
+3. **C3 (Story 1.2):** add a visibility AC. Inside the sandbox, `/proc` shows no host processes or their environ. Only fds 0–2 are open. Canaries in `XDG_RUNTIME_DIR`, the state dir, other tasks' worktrees, host `/tmp` and the user's toplevel are invisible. Writes outside `rw_dir`, `agent_home` and `/tmp` fail.
+4. **C4 (Stories 1.4, 2.3):** add an AC that canary strings in worker stdout, stderr, final message, artifacts and acceptance output never appear in delegate's own stdout/stderr or Result, and that `reason` matches `^[a-z_]+$`. This closes the prompt-injection path into Claude's background-Bash notification.
+5. **C5 (Stories 1.2, 2.3, 2.4, needs an AD-3 amendment):** add a key-canary AC. `MELIOUS_API_KEY` reaches only adapter runs, never setup, scratch acceptance or land-time acceptance. It never appears in bwrap's `/proc/<pid>/cmdline` (pass env via `env=`, not `--setenv`) or in run dirs, logs or `agent_home` (mode 0700, deleted on every exit path).
+
+The full analysis and all 25 proposed changes are in `_bmad-output/planning-artifacts/elicitation/security.md`; the file isn't committed.
+SessionEnd hook [node ${CLAUDE_PLUGIN_ROOT}/skill/cli/bin/boss.mts hooks run session:end scripts/hooks/session-end.js] failed: Hook cancelled

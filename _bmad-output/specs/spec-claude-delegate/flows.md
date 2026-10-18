@@ -8,6 +8,7 @@
    - worktree bound read-write; toolchain paths read-only; HOME is an empty tmpfs holding only the throwaway agent dir;
    - `env -i` plus allowlist: `MELIOUS_API_KEY`, `PATH`, `LANG`, and per-repo extras from the TOML;
    - network allowed (Melious).
+   - the repo's `setup` command, if any, runs sandboxed first (no Melious key, time-bounded); failure hands back with no retry.
    - `<wt>/.git` masked by a read-only gitfile pointing at a throwaway repo holding only the base tree; the user's git dir is never bound.
 4. Read-only task: collect declared artifacts (regular files inside the worktree, symlinks refused). Implementation task: `git add -A` then `git diff --cached --binary --full-index <base_sha>` as the patch, plus the base SHA.
 5. Delete the worker worktree.
@@ -18,8 +19,8 @@
 
 1. Create a scratch worktree at the base SHA.
 2. Apply the patch and commit.
-3. Rebase onto the user's HEAD. Conflict → stop with status `conflict`; the scratch worktree stays.
-4. Run the gate; save the landing diff (rebased HEAD vs the HEAD it was rebased onto). The user's tree is untouched.
+3. Rebase only the patch commit onto the user's HEAD (`rebase --onto <HEAD> <base SHA>`). Conflict → stop with status `conflict`; the scratch worktree stays.
+4. Run setup and the gate; also record whether acceptance passes at the unpatched HEAD; save the landing diff (rebased HEAD vs the HEAD it was rebased onto). The user's tree is untouched.
 
 `delegate land <id>`, after Claude reviews the landing diff:
 
@@ -32,7 +33,7 @@
 
 1. Harness status: Hermes exit code, or pi's last `stopReason`.
 2. Every declared artifact exists.
-3. Implementation only: the brief's acceptance command passes in the scratch worktree after rebase.
+3. Implementation only: the brief's acceptance command passes in the scratch worktree after rebase. No `--protect` path changed; no nested repo in the patch.
 
 Then Claude reads the patch, or spot-checks citations in a read-only artifact — never the worker summary.
 

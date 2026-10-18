@@ -34,7 +34,7 @@ Pain. An Opus orchestrator at high/xhigh effort and its native subagents share o
   - **success:** `run` never touches the user's tree; `land` applies a clean, gated patch; a rebase conflict stays in the scratch worktree for Claude to resolve (then `land` re-runs acceptance) or `reject`; a clash with uncommitted edits is refused and reported; conflict markers never appear in the user's tree.
 - **CAP-5**
   - **intent:** The wrapper gates every result before Claude reviews it (order in `flows.md`).
-  - **success:** A task passes only if harness status is success, every declared artifact exists, and (implementation) the acceptance command passes in the scratch worktree after rebase; a pi run that exits 0 with an error `stopReason` fails the gate.
+  - **success:** A task passes only if harness status is success, every declared artifact exists, and (implementation) the acceptance command passes in the scratch worktree after rebase, no protected path changed, and the patch holds no nested repo; a pi run that exits 0 with an error `stopReason` fails the gate. Acceptance at the unpatched base is recorded.
 - **CAP-6**
   - **intent:** A failed task gets exactly one retry with the failure output appended, then returns to Claude to do natively.
   - **success:** After a second gate failure the wrapper makes no third attempt and reports hand-back; the worker never escalates on its own.
@@ -46,7 +46,7 @@ Pain. An Opus orchestrator at high/xhigh effort and its native subagents share o
   - **success:** The command reports pass/fail per role's model; it is run after any pi/Hermes/model upgrade and monthly.
 - **CAP-9**
   - **intent:** Every task is bounded and recorded.
-  - **success:** A task exceeding its wall-clock or turn limit is stopped and fails the gate; the per-task log holds model, role, attempt, duration, cost, and gate result — enough to compute the first-try pass rate.
+  - **success:** A task exceeding its wall-clock or turn limit is stopped and fails the gate; the per-task log holds model, role, attempt, duration, cost, gate result, and Claude's verdict (used, edited, redone) — enough to compute the first-try pass rate per task and whether review plus redo beats doing it natively.
 - **CAP-10**
   - **intent:** Claude decides per task whether to delegate, using the cheap-to-verify rule, and prefers `delegate` over the native Agent tool.
   - **success:** A global skill in `~/.claude/skills` states the boundary and invocation; one line in global CLAUDE.md says prefer `delegate`, Agent tool as fallback only.
@@ -92,4 +92,4 @@ Reasons for each rejection: `rejected-alternatives.md`.
 
 ## Assumptions
 
-- Orchestrator and subagents contend for a shared per-account tok/s ceiling — user observation, not measured.
+- Orchestrator and subagents contend for a shared per-account tok/s ceiling — user observation, not measured. A spike before M1 measures it; if native fan-out is not ≥1.5× slower than background Bash jobs, M1 stops for a course correction.

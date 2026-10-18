@@ -1,0 +1,7 @@
+**Verdict:** The stories get the mechanism right (sandbox, cleanup, state machine), but two of the three kill criteria can't be measured, the contention assumption is never tested, and nothing covers brief quality or role defaults, so M1 probably dies on a pass rate that is both low and miscounted.
+
+1. **NEW Story 1.0:** a contention spike before building. Compare Opus latency with no fan-out, 4 native Explore subagents, and 4 background Bash jobs, and list the skills that spawn subagents. If native fan-out isn't ≥1.5× slower, stop and correct course.
+2. **NEW Story 1.10:** add `delegate verdict <id> used|edited|redone`, logged as `event=verdict`, with a one-liner that reports used/redone rates and the time from dispatch to verdict. This makes "review plus redo costs more than native" measurable.
+3. **Story 1.5, replace AC 3:** compute the first-try pass rate per task id, not per record, so fallback and rate-limit re-runs don't skew it. Add a 3-fixture test that expects 2 of 3.
+4. **Story 1.9, add ACs:** a required brief template (Goal/Scope/Output/Citations/Conventions/Done when), at least 5 delegate and 5 do-not-delegate examples ("worker sees HEAD only", no untracked inputs), and a task-type → role map. Replace the untestable AC 3 with a 10-scenario routing eval that must score ≥8/10.
+5. **NEW Story 1.4b:** calibrate roles on 5 real read briefs × each role's first model, 2 runs each. Derive `max_turns` and `wall_clock_s` in `config.example.toml` as ≥1.5× the measured maximum, and reorder or drop any role whose first model passes <7/10.
