@@ -1,6 +1,6 @@
 ---
 status: draft
-stepsCompleted: [1, 2, 3]
+stepsCompleted: [1, 2, 3, 4]
 inputDocuments:
   - _bmad-output/specs/spec-claude-delegate/SPEC.md
   - _bmad-output/specs/spec-claude-delegate/flows.md
@@ -147,7 +147,7 @@ So that no repo I've barred can ever send content to Melious (CAP-12).
 
 **Given** the repo is installed with `uv tool install --python 3.14 .`
 **When** I run `delegate --help`
-**Then** it shows `run`, `land`, `reject`, `verdict`, `probe` and `sweep`
+**Then** it shows `run` and `sweep`; each later story registers its own subcommand
 **And** the package has no third-party runtime dependencies (AD-1).
 
 **Given** any of the following in `config.toml`, any `delegate` command exits 2 with `status: refused`, `reason: config_invalid`, and names the key on stderr (AD-11, AD-3):
@@ -170,7 +170,7 @@ So that no repo I've barred can ever send content to Melious (CAP-12).
 - a linked worktree lives outside the opted-out directory but its common dir is inside;
 - `GIT_DIR` / `GIT_WORK_TREE` point elsewhere.
 
-**And** in every opt-out test, `adapters.*.prepare` and `sandbox.run` are patched to raise if called, and no `wt/` entry or `runs/<id>/attempt-*` exists afterwards.
+**And** in every opt-out test, no child process other than `git rev-parse` is spawned, and no `wt/` entry or `runs/<id>/attempt-*` exists afterwards.
 
 **Given** cwd is not a git repo, is an unborn branch, or `MELIOUS_API_KEY` is unset
 **When** `delegate run` runs
@@ -370,6 +370,8 @@ So that I can offload read-heavy work and read only the artifacts (CAP-1, CAP-5)
 **When** `delegate` exits 0
 **Then** the Result lists the artifact paths, the user's tree is byte-identical to before, and no worker worktree remains.
 
+**And** the Story 1.2 opt-out tests are extended to patch `adapters.*.prepare` and `sandbox.run` to raise if called.
+
 **And** the story records whether pi surfaces the 429 status and `x-ratelimit-reset`, and parses `retry_after_s` if it does.
 
 ### Story 1.6: Per-run log, computed cost and Claude's verdict
@@ -403,7 +405,25 @@ So that I can compute the first-try pass rate and whether review plus redo beats
 **Then** it reports a first-try pass rate of 2/3 per task id, excluding probe and conflict tasks
 **And** per kind, it reports the `used` rate, the `redone` rate and the median dispatch-to-verdict seconds (last verdict wins).
 
-### Story 1.7: One retry, model fallback and shared rate-limit back-off
+### Story 1.7: Concurrency cap across processes
+
+As Claude,
+I want to launch many background delegates at once while only `concurrency` workers run,
+So that fan-out never overloads the machine or Melious (CAP-2).
+
+**Acceptance Criteria:**
+
+**Given** `concurrency = 2` and 5 delegates launched together with a stub sandboxed command
+**When** they run
+**Then** at most 2 sandboxed processes ever run at the same time, and all 5 complete (AD-6).
+
+**Given** a delegate holding a slot is killed with `kill -9`
+**When** the others continue
+**Then** the slot is freed without any cleanup step.
+
+**And** a slot is held only while setup, a worker or acceptance runs, and lock fds never reach children.
+
+### Story 1.8: One retry, model fallback and shared rate-limit back-off
 
 As Claude,
 I want failed tasks retried exactly once with a useful failure summary, unavailable models skipped, and 429s backed off across all running delegates,
@@ -424,7 +444,7 @@ So that I get a result or a clean hand-back without babysitting (CAP-6, CAP-7).
 
 **Given** `rate_limited` with or without `retry_after_s`, including a forged one-day reset
 **When** `decide` runs
-**Then** the slot is released and `ratelimit-until` is raised, but never past `now + min(retry_after_s or 60, max_wait_s)`
+**Then** the slot (Story 1.7) is released before the wait and `ratelimit-until` is raised, but never past `now + min(retry_after_s or 60, max_wait_s)`
 **And** every process waits before taking a slot, with jitter, on `time.monotonic()`
 **And** once the total wait exceeds `max_wait_s`, the task hands back `rate_limited`.
 
@@ -437,24 +457,6 @@ So that I get a result or a clean hand-back without babysitting (CAP-6, CAP-7).
 **Then** `result.json` includes the task `duration_s`, and the total is ≤ 2 × `wall_clock_s` + `max_wait_s` + 60 s.
 
 **And** every transition is unit-tested from fixture outcomes, with no network access.
-
-### Story 1.8: Concurrency cap across processes
-
-As Claude,
-I want to launch many background delegates at once while only `concurrency` workers run,
-So that fan-out never overloads the machine or Melious (CAP-2).
-
-**Acceptance Criteria:**
-
-**Given** `concurrency = 2` and 5 delegates launched together with a stub sandboxed command
-**When** they run
-**Then** at most 2 sandboxed processes ever run at the same time, and all 5 complete (AD-6).
-
-**Given** a delegate holding a slot is killed with `kill -9`
-**When** the others continue
-**Then** the slot is freed without any cleanup step.
-
-**And** a slot is held only while setup, a worker or acceptance runs, never during a rate-limit wait, and lock fds never reach children.
 
 ### Story 1.9: Role calibration on real read tasks
 
@@ -630,7 +632,7 @@ So that I only review patches that already apply and pass against my HEAD (CAP-4
 **When** setup and acceptance run through `sandbox.run`, under `accept_wall_clock_s` and a slot, without `MELIOUS_API_KEY` (a stub acceptance fails if the key is present)
 **Then** acceptance first runs at `onto_sha` and its result is recorded as `gate.accept_at_base`
 **And** passing acceptance on the patched tree writes `landing.diff` and gives `passed`, exit 0
-**And** a failure or `accept_timeout` feeds the Story 1.7 retry, and the scratch is removed.
+**And** a failure or `accept_timeout` feeds the Story 1.8 retry, and the scratch is removed.
 
 **Given** acceptance and setup that write `evil.txt`, edit a tracked file and try to overwrite scratch `<wt>/.git`
 **When** the stage passes
