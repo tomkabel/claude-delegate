@@ -104,6 +104,22 @@ None. This is a CLI with no UI.
 
 Claude hands search, research, triage and log-analysis tasks to sandboxed pi workers on Melious. It keeps working while they run, then reads gated artifacts, with no change to the user's tree and no credential exposure.
 
+- **FRs covered:** FR1, FR2, FR5 (status and artifact gate), FR6, FR7, FR8 (read probe), FR9, FR10, FR11, FR12
+- **ADs:** AD-1..11, AD-13 (read), AD-14, AD-15, AD-16, AD-17
+- **Order:** the 1.1 contention spike runs first. 1.9 calibrates role defaults on real briefs before the skill is written in 1.11.
+
+### Epic 2: Delegated implementation with reviewed landing (M2)
+
+Claude hands implementation tasks with an acceptance command to Hermes workers. It gets back a patch that has passed the gate and been rebased onto its HEAD, reviews it, and lands it with `delegate land`, or rejects it. Conflicts never reach the user's tree.
+
+- **FRs covered:** FR3, FR4, FR5 (acceptance after rebase), FR8 (patch probe), FR10 (land and conflict skill text)
+- **ADs:** AD-2 (Hermes adapter), AD-12, AD-13 (patch), AD-16, AD-17
+- **Builds on:** Epic 1's pipeline, sandbox, worktree and log. The first story re-measures Hermes 0.22.2.
+
+## Epic 1: Read-only fan-out to Melious workers (M1)
+
+Claude hands search, research, triage and log-analysis tasks to sandboxed pi workers on Melious. It keeps working while they run, then reads gated artifacts, with no change to the user's tree and no credential exposure.
+
 ### Story 1.1: Contention baseline spike
 
 As the user,
