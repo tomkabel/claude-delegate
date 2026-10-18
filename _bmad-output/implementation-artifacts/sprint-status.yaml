@@ -1,0 +1,58 @@
+# STATUS DEFINITIONS:
+# ==================
+# Epic Status:
+#   - backlog: Epic not yet started
+#   - in-progress: Epic actively being worked on
+#   - done: All stories in epic completed
+
+# Story Status:
+#   - backlog: Story only exists in epic file
+#   - ready-for-dev: Story file created, ready for development
+#   - in-progress: Developer actively working on implementation
+#   - review: Implementation complete, ready for review
+#   - done: Story completed
+
+# Retrospective Status:
+#   - optional: Can be completed but not required
+#   - done: Retrospective has been completed
+
+# Action Item Status:
+#   - open: Committed during a retrospective, not yet addressed
+#   - in-progress: Actively being worked on
+#   - done: Completed
+
+# WORKFLOW NOTES:
+# ===============
+# - Epic transitions to 'in-progress' automatically when its first story starts (via build's sprint sync)
+# - Stories can be worked in parallel if team capacity allows
+# - Developer typically creates the next story after the previous one is 'done' to incorporate learnings
+# - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
+# - Retrospective appends its action items to action_items; the status view surfaces open ones
+generated: 10-18-2026 18:26
+last_updated: 10-18-2026 18:26
+project: claude-delegate
+project_key: NOKEY
+tracking_system: file-system
+story_location: _bmad-output/implementation-artifacts
+development_status:
+  epic-1: backlog
+  1-1-contention-baseline-spike: backlog
+  1-2-installable-delegate-with-config-result-contract-and-opt-out: backlog
+  1-3-fail-closed-bwrap-sandbox: backlog
+  1-4-disposable-hardened-worktrees-with-sandboxed-setup: backlog
+  1-5-first-delegated-read-task-end-to-end-pi-adapter: backlog
+  1-6-per-run-log-computed-cost-and-claude-s-verdict: backlog
+  1-7-concurrency-cap-across-processes: backlog
+  1-8-one-retry-model-fallback-and-shared-rate-limit-back-off: backlog
+  1-9-role-calibration-on-real-read-tasks: backlog
+  1-10-delegate-probe-for-read-roles-and-sandbox-leaks: backlog
+  1-11-delegate-skill-claude-md-routing-and-routing-eval: backlog
+  epic-1-retrospective: optional
+
+  epic-2: backlog
+  2-1-re-measure-hermes-0-22-2-and-record-fixtures: backlog
+  2-2-delegated-patch-task-produces-a-complete-patch-hermes-adapte: backlog
+  2-3-scratch-rebase-and-acceptance-gate: backlog
+  2-4-delegate-land-and-delegate-reject: backlog
+  2-5-patch-probe-and-skill-amendment: backlog
+  epic-2-retrospective: optional
