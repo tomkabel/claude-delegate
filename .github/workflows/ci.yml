@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Bash syntax
+        run: bash -n bin/agent-delegate
+      - name: Run deterministic delegation checks
+        run: python3 -m unittest discover -s tests -v
+      - name: Check whitespace
+        run: git diff --check

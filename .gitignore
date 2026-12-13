@@ -1,0 +1,22 @@
+# Local credentials and environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python and editor state
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
+.idea/
+.vscode/
+
+# Agent sessions, transcripts and generated graphs
+.agent-graph/
+.code-review-graph/
+graphify-out/
+.mcp.json
+*.jsonl
+*.log

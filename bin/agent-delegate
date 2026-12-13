@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# agent-delegate — run Claude Code, Hermes, Kimi Code or Codex headless as a delegated subagent,
+# with one contract for all four. Invoked as `agent-delegate TARGET ...` or through the
+# symlinks claude-delegate / hermes-delegate / kimi-delegate / codex-delegate.
+# stdout = the delegate's final answer; last stderr line = meta; full transcript -> log.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+usage: agent-delegate {claude|hermes|kimi|codex} [options] [PROMPT]    (PROMPT may come on stdin)
+       claude-delegate | hermes-delegate | kimi-delegate | codex-delegate [options] [PROMPT]
+
+  -m MODEL    claude: opus|sonnet|haiku|<full id>       (default: your claude default)
+              hermes: any hermes model id, with -P PROVIDER if needed (default: config)
+              kimi:   k3.1-pro (default)|k3.1-pro-highspeed|k3|k3-256k|k2.8|k2.7-hs
+              codex: model id supported by your Codex account (default: config)
+  -P PROV     hermes only: inference provider (e.g. kimi-coding, openrouter, anthropic)
+  -e EFFORT   low|medium|high|xhigh|max  (mapped per CLI; kimi: medium->high, xhigh->max)
+  -C DIR      working directory (default: current dir)
+  -R          read-only. claude/kimi: write+shell tools removed. hermes: no terminal
+              toolset (file writes are not blockable there). Codex: read-only sandbox. All four: the git tree in
+              DIR is fingerprinted before/after; any change fails the run with rc=65.
+  -s SESSION  resume a session id from a previous meta line (follow-up turn)
+  -t SECONDS  wall-clock timeout (default 1800)
+  -j          print the raw transcript instead of the final text
+EOF
+}
+
+target=${0##*/}; target=${target%-delegate}
+if [[ $target == agent ]]; then target=${1:-}; shift || true; fi
+case $target in claude|hermes|kimi|codex) ;; -h|--help|"") usage; exit 0 ;; *) usage >&2; exit 2 ;; esac
+
+# Loop guard: depth counter + chain; a delegate may not call a harness already in its chain.
+# Hermes runs agents inside its gateway daemon, so a Hermes delegate's commands never see our
+# env. For that case a marker (keyed by the delegate's cwd) carries depth/chain; it applies only
+# when we descend from the Hermes gateway and run inside the marked dir.
+markers="${XDG_RUNTIME_DIR:-/tmp}/agent-delegate-markers"
+if [[ -z ${AGENT_DELEGATE_DEPTH:-}${KIMI_DELEGATE_DEPTH:-} && -d $markers ]]; then
+  gw=$(jq -r ".pid // empty" "${HERMES_HOME:-$HOME/.hermes}/gateway.pid" 2>/dev/null || true); p=$PPID; under_gw=0
+  while [[ -n $gw && $p -gt 1 ]]; do [[ $p == "$gw" ]] && { under_gw=1; break; }; p=$(awk '{print $4}' /proc/$p/stat 2>/dev/null || echo 1); done
+  if (( under_gw )); then
+    for m in "$markers"/*; do
+      [[ -f $m ]] || continue
+      read -r mpid mdepth mchain mdir <"$m"
+      kill -0 "$mpid" 2>/dev/null || { rm -f "$m"; continue; }
+      [[ $PWD == "$mdir" || $PWD == "$mdir"/* ]] && { AGENT_DELEGATE_DEPTH=$mdepth; AGENT_DELEGATE_CHAIN=$mchain; break; }
+    done
+  fi
+fi
+depth=${AGENT_DELEGATE_DEPTH:-${KIMI_DELEGATE_DEPTH:-0}}
+max_depth=${AGENT_DELEGATE_MAX_DEPTH:-1}
+chain=${AGENT_DELEGATE_CHAIN:-}
+if (( depth >= max_depth )); then
+  echo "agent-delegate: refusing: delegation depth $depth reached AGENT_DELEGATE_MAX_DEPTH=$max_depth (chain: ${chain:-?})" >&2; exit 64
+fi
+if [[ " ${chain//>/ } " == *" $target "* ]]; then
+  echo "agent-delegate: refusing: $target already in chain ${chain}" >&2; exit 64
+fi
+
+model="" provider="" effort="" cwd="$PWD" ro=0 session="" timeout_s=1800 raw=0
+while getopts "m:P:e:C:Rs:t:jh" o; do
+  case $o in
+    m) model=$OPTARG ;; P) provider=$OPTARG ;; e) effort=$OPTARG ;; C) cwd=$OPTARG ;;
+    R) ro=1 ;; s) session=$OPTARG ;; t) timeout_s=$OPTARG ;; j) raw=1 ;;
+    h) usage; exit 0 ;; *) usage >&2; exit 2 ;;
+  esac
+done
+shift $((OPTIND - 1))
+prompt="${*:-}"
+[[ -z "$prompt" && ! -t 0 ]] && prompt=$(cat)
+[[ -z "$prompt" ]] && { usage >&2; exit 2; }
+case $effort in ""|low|medium|high|xhigh|max) ;; *) echo "agent-delegate: effort must be low|medium|high|xhigh|max" >&2; exit 2 ;; esac
+[[ -d $cwd ]] || { echo "agent-delegate: no such dir: $cwd" >&2; exit 2; }
+cwd=$(cd "$cwd" && pwd)
+
+me=${AGENT_DELEGATE_SELF:-caller}
+envs=(AGENT_DELEGATE_DEPTH=$((depth + 1)) AGENT_DELEGATE_CHAIN="${chain:-$me}>$target" AGENT_DELEGATE_SELF="$target")
+ro_note="READ-ONLY DELEGATION: do not create, modify or delete files and do not run commands with side effects. Report findings only."
+
+case $target in
+codex)
+  [[ $effort == max ]] && effort=xhigh
+  cmd=(codex exec -c 'approval_policy="never"' --json --skip-git-repo-check -C "$cwd")
+  [[ -n $model ]] && cmd+=(-m "$model")
+  [[ -n $effort ]] && cmd+=(-c "model_reasoning_effort=\"$effort\"")
+  if (( ro )); then
+    cmd+=(--sandbox read-only); prompt="$ro_note"$'\n\n'"$prompt"
+  else
+    cmd+=(--sandbox danger-full-access)
+  fi
+  [[ -n $session ]] && cmd+=(resume "$session")
+  cmd+=(-)
+  ;;
+claude)
+  cmd=(claude -p --output-format json)
+  [[ -n $model ]] && cmd+=(--model "$model")
+  [[ -n $effort ]] && cmd+=(--effort "$effort")
+  [[ -n $session ]] && cmd+=(--resume "$session")
+  if (( ro )); then
+    cmd+=(--permission-mode dontAsk --disallowedTools Edit Write NotebookEdit Bash --append-system-prompt "$ro_note")
+  else
+    cmd+=(--permission-mode bypassPermissions)
+  fi
+  cmd+=(-- "$prompt")
+  ;;
+hermes)
+  cmd=(hermes chat --format stream-json --source tool --max-turns 200 --in "$cwd")
+  [[ -n $model ]] && cmd+=(-m "$model")
+  [[ -n $provider ]] && cmd+=(--provider "$provider")
+  [[ -n $effort ]] && cmd+=(--reasoning "$effort")
+  [[ -n $session ]] && cmd+=(--resume "$session")
+  if (( ro )); then
+    cmd+=(-t file,web,skills,session_search,todo,vision); prompt="$ro_note"$'\n\n'"$prompt"
+  else
+    cmd+=(--yolo)
+  fi
+  cmd+=(--query-file -)
+  ;;
+kimi)
+  case ${model:-k3.1-pro} in
+    k2.8|kimi-for-coding) model=kimi-code/kimi-for-coding ;;
+    k2.7-hs|kimi-for-coding-highspeed) model=kimi-code/kimi-for-coding-highspeed ;;
+    */*) ;;
+    *) model=kimi-code/${model:-k3.1-pro} ;;
+  esac
+  case $effort in medium) effort=high ;; xhigh) effort=max ;; esac
+  [[ -n $effort ]] && envs+=(KIMI_MODEL_THINKING_EFFORT="$effort")
+  # `kimi -p` starts the turn before slow stdio MCP servers connect; deferred servers in
+  # ~/.kimi-code/mcp.json load on demand via select_tools instead (k3 family only).
+  envs+=(KIMI_DELEGATE_DEPTH=$((depth + 1)) KIMI_CODE_NO_AUTO_UPDATE=1 KIMI_CODE_TRUST_WORKSPACE=1 KIMI_CODE_EXPERIMENTAL_TOOL_SELECT=1)
+  cmd=(kimi -p "$prompt" -m "$model" --output-format stream-json)
+  if [[ -n $session ]]; then cmd+=(-S "$session")
+  elif (( ro )); then cmd+=(--agent-file "${KIMI_CODE_HOME:-$HOME/.kimi-code}/delegate-agents/readonly.md")
+  fi
+  ;;
+esac
+
+fingerprint() {  # tracked diff + untracked file list; empty outside a git repo
+  git -C "$cwd" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+  { git -C "$cwd" status --porcelain=v1 --untracked-files=all; git -C "$cwd" diff HEAD 2>/dev/null; } | sha256sum
+}
+(( ro )) && fp_before=$(fingerprint)
+
+logdir="${XDG_STATE_HOME:-$HOME/.local/state}/agent-delegate"
+mkdir -p "$logdir"
+log="$logdir/$(date +%Y%m%dT%H%M%S)-$target-$$.jsonl"
+
+set +e
+if [[ $target == hermes ]]; then
+  mkdir -p "$markers"; marker="$markers/$$"
+  echo "$$ $((depth + 1)) ${chain:-$me}>$target $cwd" >"$marker"; trap 'rm -f "$marker"' EXIT
+  ( cd "$cwd" && printf '%s' "$prompt" | env "${envs[@]}" timeout --kill-after=15 "$((timeout_s + 30))" "${cmd[@]}" ) >"$log" 2>"$log.err"
+elif [[ $target == codex ]]; then
+  ( cd "$cwd" && printf '%s' "$prompt" | env "${envs[@]}" timeout --kill-after=15 "$timeout_s" "${cmd[@]}" ) >"$log" 2>"$log.err"
+else
+  ( cd "$cwd" && env "${envs[@]}" timeout --kill-after=15 "$timeout_s" "${cmd[@]}" </dev/null ) >"$log" 2>"$log.err"
+fi
+rc=$?
+set -e
+
+case $target in
+codex)
+  # A CLI failure may produce no JSON. Keep its status and still emit wrapper metadata.
+  text=$(jq -rs '[.[] | select(.type=="item.completed" and .item.type=="agent_message")
+                  | select(.item.phase==null or .item.phase=="final_answer") | .item.text] | last // empty' "$log" 2>/dev/null) || text=""
+  sid=$(jq -rs '[.[] | select(.type=="thread.started") | .thread_id] | last // empty' "$log" 2>/dev/null) || sid=""
+  extra="model=${model:-config}"
+  if ! jq -es 'any(.[]; .type=="turn.completed") and
+                (any(.[]; .type=="turn.failed" or .type=="error") | not)' "$log" >/dev/null 2>&1; then
+    (( rc == 0 )) && rc=1
+    jq -r 'select(.type=="turn.failed" or .type=="error") | .error.message // .message // "Codex turn failed"' "$log" >&2 2>/dev/null || true
+  fi
+  ;;
+claude)
+  text=$(jq -r '.result // empty' "$log" 2>/dev/null)
+  sid=$(jq -r '.session_id // empty' "$log" 2>/dev/null)
+  extra=$(jq -r '"turns=\(.num_turns) cost_usd=\(.total_cost_usd) model=\((.modelUsage // {}) | keys | join(","))"' "$log" 2>/dev/null)
+  [[ $(jq -r '.is_error // false' "$log" 2>/dev/null) == true && $rc == 0 ]] && rc=1
+  ;;
+hermes)
+  text=$(jq -r 'select(.type=="result") | .text // empty' "$log" 2>/dev/null)
+  sid=$(jq -r 'select(.type=="result") | .session_id // empty' "$log" 2>/dev/null)
+  extra=$(jq -r 'select(.type=="result") | "tokens=\(.tokens.total)"' "$log" 2>/dev/null)" model=${provider:+$provider:}${model:-config}"
+  [[ $rc == 0 ]] && rc=$(jq -r 'select(.type=="result") | .exit_code // 0' "$log" 2>/dev/null | tail -1)
+  ;;
+kimi)
+  text=$(jq -rs '(map(.role) | rindex("tool") // -1) as $t
+          | .[($t+1):] | map(select(.role=="assistant" and (.content|type)=="string") | .content) | join("\n")' "$log" 2>/dev/null)
+  sid=$(jq -r 'select(.type=="session.resume_hint") | .session_id' "$log" 2>/dev/null | tail -1)
+  extra="model=$model tools=$(jq -r 'select(.role=="assistant" and .tool_calls) | .tool_calls[].function.name' "$log" 2>/dev/null | sort | uniq -c | awk '{printf "%s%s×%s", (NR>1?",":""), $2, $1}')"
+  ;;
+esac
+
+if (( ro )) && [[ -n ${fp_before:-} && "$(fingerprint)" != "$fp_before" ]]; then
+  echo "[agent-delegate] READ-ONLY VIOLATION: $target changed the working tree in $cwd — inspect with git status/diff" >&2
+  rc=65
+fi
+
+if (( raw )); then cat "$log"; else printf '%s\n' "$text"; fi
+[[ -z $text && $rc == 0 ]] && { echo "[agent-delegate] empty answer" >&2; rc=1; }
+echo "[agent-delegate] target=$target rc=$rc effort=${effort:-default} ro=$ro session=${sid:-none} $extra log=$log" >&2
+(( rc == 124 )) && echo "[agent-delegate] timed out after ${timeout_s}s; follow up with: $target-delegate -s $sid 'continue'" >&2
+(( rc != 0 )) && [[ -s "$log.err" ]] && tail -5 "$log.err" >&2
+[[ -s "$log.err" ]] || rm -f "$log.err"
+exit "$rc"
