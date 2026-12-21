@@ -83,6 +83,16 @@ class DelegationChecks(unittest.TestCase):
         self.env['AGENT_DELEGATE_CHAIN'] = 'caller>codex'
         self.assertEqual(self.run_delegate().returncode, 64)
 
+    def test_readonly_in_repo_without_commits(self):
+        # A fresh repo has no HEAD; the read-only fingerprint must not abort the wrapper.
+        repo = self.work / 'repo'
+        subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+        for target in ('claude', 'codex'):
+            with self.subTest(target=target):
+                result = subprocess.run([str(ENTRY), target, '-R', '-C', str(repo), '-t', '120', 'Reply.'],
+                                        capture_output=True, text=True, env=self.env, timeout=150)
+                self.assert_ok(result, 'EXISTING_OK' if target == 'claude' else TOKEN)
+
     def test_existing_validation(self):
         self.assertEqual(self.run_delegate('claude', options=('-e', 'invalid')).returncode, 2)
         self.assertEqual(self.run_delegate('claude', prompt=None, stdin='').returncode, 2)
@@ -175,6 +185,9 @@ class LiveCodexChecks(DelegationChecks):
 
     def test_codex_timeout(self):
         self.skipTest('timeout injection uses deterministic CLI fixtures')
+
+    def test_readonly_in_repo_without_commits(self):
+        self.skipTest('unborn-HEAD guard uses deterministic CLI fixtures')
 
     def test_live_exact_token_and_resume(self):
         result = self.run_delegate(options=('-R',), prompt='Reply with exactly CODEX_DELEGATE_OK and nothing else. Do not use tools.')
