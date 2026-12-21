@@ -108,6 +108,17 @@ class DelegationChecks(unittest.TestCase):
         self.assertIn('codex-session', args)
         self.assertIn('READ-ONLY DELEGATION', self.capture()['stdin'])
 
+    def test_codex_workspace_write_sandbox(self):
+        self.assert_ok(self.run_delegate(options=('-W',)))
+        args = self.capture()['args']
+        self.assertEqual(args[args.index('--sandbox') + 1], 'workspace-write')
+        self.assertNotIn('read-only', args)
+        self.assertNotIn('danger-full-access', args)
+
+    def test_workspace_write_is_codex_only_and_mutually_exclusive(self):
+        self.assertEqual(self.run_delegate('claude', options=('-W',)).returncode, 2)
+        self.assertEqual(self.run_delegate(options=('-R', '-W')).returncode, 2)
+
     def test_codex_raw(self):
         result = self.run_delegate(options=('-j',))
         self.assertEqual(result.returncode, 0, result.stderr)

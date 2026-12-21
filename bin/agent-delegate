@@ -20,6 +20,7 @@ usage: agent-delegate {claude|hermes|kimi|codex} [options] [PROMPT]    (PROMPT m
   -R          read-only. claude/kimi: write+shell tools removed. hermes: no terminal
               toolset (file writes are not blockable there). Codex: read-only sandbox. All four: the git tree in
               DIR is fingerprinted before/after; any change fails the run with rc=65.
+  -W          Codex only: workspace-write sandbox (writes limited to DIR by Codex)
   -s SESSION  resume a session id from a previous meta line (follow-up turn)
   -t SECONDS  wall-clock timeout (default 1800)
   -j          print the raw transcript instead of the final text
@@ -57,15 +58,23 @@ if [[ " ${chain//>/ } " == *" $target "* ]]; then
   echo "agent-delegate: refusing: $target already in chain ${chain}" >&2; exit 64
 fi
 
-model="" provider="" effort="" cwd="$PWD" ro=0 session="" timeout_s=1800 raw=0
-while getopts "m:P:e:C:Rs:t:jh" o; do
+model="" provider="" effort="" cwd="$PWD" ro=0 workspace_write=0 session="" timeout_s=1800 raw=0
+while getopts "m:P:e:C:RWs:t:jh" o; do
   case $o in
     m) model=$OPTARG ;; P) provider=$OPTARG ;; e) effort=$OPTARG ;; C) cwd=$OPTARG ;;
-    R) ro=1 ;; s) session=$OPTARG ;; t) timeout_s=$OPTARG ;; j) raw=1 ;;
+    R) ro=1 ;; W) workspace_write=1 ;; s) session=$OPTARG ;; t) timeout_s=$OPTARG ;; j) raw=1 ;;
     h) usage; exit 0 ;; *) usage >&2; exit 2 ;;
   esac
 done
 shift $((OPTIND - 1))
+if (( ro && workspace_write )); then
+  echo "agent-delegate: -R and -W are mutually exclusive" >&2
+  exit 2
+fi
+if (( workspace_write )) && [[ $target != codex ]]; then
+  echo "agent-delegate: -W is only supported for codex" >&2
+  exit 2
+fi
 prompt="${*:-}"
 [[ -z "$prompt" && ! -t 0 ]] && prompt=$(cat)
 [[ -z "$prompt" ]] && { usage >&2; exit 2; }
@@ -83,8 +92,23 @@ codex)
   cmd=(codex exec -c 'approval_policy="never"' --json --skip-git-repo-check -C "$cwd")
   [[ -n $model ]] && cmd+=(-m "$model")
   [[ -n $effort ]] && cmd+=(-c "model_reasoning_effort=\"$effort\"")
-  if (( ro )); then
-    cmd+=(--sandbox read-only); prompt="$ro_note"$'\n\n'"$prompt"
+  if (( ro || workspace_write )); then
+    # Some PATH shims discard bwrap's --argv0, breaking Codex's sandbox dispatch.
+    if [[ $(uname -s) == Linux && -x /usr/bin/bwrap ]] && command -v bwrap >/dev/null 2>&1; then
+      probe=(--ro-bind / / --dev /dev --proc /proc --unshare-user --argv0 agent-delegate-argv0 -- /bin/sh -c 'printf "%s" "$0"')
+      if [[ $(timeout 5 bwrap "${probe[@]}" 2>/dev/null) == /bin/sh && $(timeout 5 /usr/bin/bwrap "${probe[@]}" 2>/dev/null) == agent-delegate-argv0 ]]; then
+        alias_dir=$(mktemp -d "${TMPDIR:-/tmp}/agent-delegate-bwrap.XXXXXXXX")
+        trap 'rm -f -- "$alias_dir/bwrap"; rmdir -- "$alias_dir"' EXIT
+        ln -s /usr/bin/bwrap "$alias_dir/bwrap"
+        envs+=(PATH="$alias_dir:$PATH")
+        echo '[agent-delegate] using system bwrap: PATH bwrap discarded --argv0' >&2
+      fi
+    fi
+    if (( ro )); then
+      cmd+=(--sandbox read-only); prompt="$ro_note"$'\n\n'"$prompt"
+    else
+      cmd+=(--sandbox workspace-write)
+    fi
   else
     cmd+=(--sandbox danger-full-access)
   fi
