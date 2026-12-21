@@ -22,3 +22,12 @@ graphify-out/
 *.log
 /.pi/mcp.json
 /.claude/settings.json.bak
+
+# Local agent tooling and machine state
+/.claude/
+/.agents/
+/.codex/
+/.hermes/
+/.impeccable/
+/ruvector.db
+/skills-lock.json
