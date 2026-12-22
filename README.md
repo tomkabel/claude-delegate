@@ -49,6 +49,15 @@ codex-delegate -R -C /absolute/path/to/repo \
   "Review the parser for correctness. Report findings with file locations."
 ```
 
+### As a Claude Code plugin
+
+```sh
+claude plugin marketplace add tomkabel/agent-tools
+claude plugin install agent-delegate@agent-tools
+```
+
+The plugin loads `SKILL.md` as the `agent-delegate` skill and puts `bin/` on the Bash tool's `PATH`, so `claude-delegate`, `codex-delegate`, `hermes-delegate` and `kimi-delegate` run as bare commands inside Claude Code. It does not put them on your interactive shell's `PATH`. The plugin is named `agent-delegate` because Claude Code reserves the `claude-` prefix for Anthropic's own plugins.
+
 Add the clone's absolute `bin` path to your shell profile for persistent access. Keep the
 clone available because the aliases resolve to its wrapper. Read [SKILL.md](SKILL.md)
 for agent-facing instructions and the tested Codex command mapping.

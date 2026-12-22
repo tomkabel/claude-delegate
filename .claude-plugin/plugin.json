@@ -1,0 +1,10 @@
+{
+  "name": "agent-delegate",
+  "version": "0.1.0",
+  "description": "Hand a bounded coding, review or research task to another agent CLI (Claude Code, Codex, Hermes or Kimi Code) as a headless subagent, with its own model and effort.",
+  "author": { "name": "Tom Kristian Abel", "url": "https://github.com/tomkabel" },
+  "homepage": "https://github.com/tomkabel/claude-delegate",
+  "repository": "https://github.com/tomkabel/claude-delegate",
+  "license": "MIT",
+  "keywords": ["delegation", "subagent", "codex", "hermes", "kimi", "claude-code"]
+}
