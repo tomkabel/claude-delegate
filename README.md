@@ -51,9 +51,11 @@ codex-delegate -R -C /absolute/path/to/repo \
 
 ### As a Claude Code plugin
 
-```sh
-claude plugin marketplace add tomkabel/agent-tools
-claude plugin install agent-delegate@agent-tools
+In a Claude Code session, run these one at a time:
+
+```text
+/plugin marketplace add tomkabel/agent-tools
+/plugin install agent-delegate@agent-tools
 ```
 
 The plugin loads `SKILL.md` as the `agent-delegate` skill and puts `bin/` on the Bash tool's `PATH`, so `claude-delegate`, `codex-delegate`, `hermes-delegate` and `kimi-delegate` run as bare commands inside Claude Code. It does not put them on your interactive shell's `PATH`. The plugin is named `agent-delegate` because Claude Code reserves the `claude-` prefix for Anthropic's own plugins.
